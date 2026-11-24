@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { z } from 'zod';
+import { messageSource } from '@/config/message.setup';
 import { Configuration } from '@/config/settings.config';
 
 type OutputData = Record<string, unknown>;
@@ -8,6 +9,13 @@ type ZodIssue = z.core.$ZodIssue;
 interface OutputWrapperInterface {
 	success: boolean;
 	message: string;
+	/**
+	 * The locale key `message` was resolved from, plus its `{{var}}` values - the frontend
+	 * translates the key and falls back to `message` when it has no entry. Absent for text
+	 * that did not come from `lang()`.
+	 */
+	message_key?: string;
+	message_vars?: Record<string, string>;
 	errors: Array<ZodIssue | OutputData>;
 	data: OutputData;
 	meta: OutputData;
@@ -62,7 +70,22 @@ export class OutputWrapper {
 	}
 
 	message(value: string): this {
+		const source = messageSource(value);
+
 		this.result.message = value;
+
+		// Dropped rather than left `undefined`, so a replaced message never keeps the key
+		// of the one before it and the serialized envelope carries no empty fields.
+		delete this.result.message_key;
+		delete this.result.message_vars;
+
+		if (source) {
+			this.result.message_key = source.key;
+
+			if (source.vars) {
+				this.result.message_vars = source.vars;
+			}
+		}
 
 		return this;
 	}
