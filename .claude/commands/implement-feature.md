@@ -90,6 +90,7 @@ routes), `.claude/rules/validation.md` (validator structure, partial-update patt
 | `<feature>.docs.ts` | `Record<keyof typeof <feature>Controller, ApiInputDocumentation>` built with `helperApiInputDocumentation` - one entry per controller action, or the type fails. See §3b |
 | `locales/en.json` | `validation.*`, `error.*`, `success.*` - every `getMessage` / `lang` key used anywhere in the slice |
 | `database/<feature>.seed.ts` | required for any feature owning a table (`database.md` §5.4): top-up, natural keys, seeded `random`, `isDirectRun` block. Register it in `src/database/seed/index.ts` after its parents |
+| `database/<feature>.templates.ts` | only when the feature sends email: a default-exported `TemplateSeedEntry[]`. `template.seed.ts` picks it up by the `.templates.ts` suffix - a bare `templates.ts` is skipped silently. See `comment.templates.ts` |
 | `manifest.json` | `name`, `version`, `relativePath`, `entities`, `depends_on`, `required_by`; `is_core` only when true |
 
 Reuse before writing: check `src/helpers/*`, `src/shared/abstracts/*` and the template feature for
