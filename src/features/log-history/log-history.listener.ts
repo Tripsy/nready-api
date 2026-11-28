@@ -2,7 +2,7 @@ import {
 	eventEmitter,
 	type LogHistoryEventPayload,
 } from '@/config/event.config';
-import { lang } from '@/config/message.setup';
+import { entityNamespace, lang } from '@/config/message.setup';
 import {
 	RequestContextSourceEnum,
 	requestContext,
@@ -48,7 +48,7 @@ export default function registerLogHistoryListener() {
 
 				getHistoryLogger().info(
 					lang(
-						`${payload.entity}.history.${payload.action}`,
+						`${entityNamespace(payload.entity)}.history.${payload.action}`,
 						replacements,
 					),
 				);

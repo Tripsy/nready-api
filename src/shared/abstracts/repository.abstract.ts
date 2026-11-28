@@ -7,7 +7,7 @@ import {
 	type SelectQueryBuilder,
 } from 'typeorm';
 import dataSource from '@/config/data-source.config';
-import { lang } from '@/config/message.setup';
+import { entityNamespace, lang } from '@/config/message.setup';
 import { CustomError, NotFoundError } from '@/exceptions';
 import {
 	type OrderDirection,
@@ -263,7 +263,7 @@ abstract class RepositoryAbstract<TEntity extends ObjectLiteral> {
 		if (!result) {
 			throw new NotFoundError(
 				lang(
-					`${this.entity}.error.not_found`,
+					`${entityNamespace(this.entity)}.error.not_found`,
 					{},
 					'Record(s) not found',
 				),
@@ -350,7 +350,7 @@ abstract class RepositoryAbstract<TEntity extends ObjectLiteral> {
 			if (results.length === 0) {
 				throw new NotFoundError(
 					lang(
-						`${this.entity}.error.not_found`,
+						`${entityNamespace(this.entity)}.error.not_found`,
 						{},
 						'Record(s) not found',
 					),
@@ -398,7 +398,7 @@ abstract class RepositoryAbstract<TEntity extends ObjectLiteral> {
 			if (results.length === 0) {
 				throw new NotFoundError(
 					lang(
-						`${this.entity}.error.not_found`,
+						`${entityNamespace(this.entity)}.error.not_found`,
 						{},
 						'Record(s) not found',
 					),

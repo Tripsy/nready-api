@@ -3,7 +3,7 @@ import path from 'node:path';
 import { type MessageSource, requestContext } from '@/config/request.context';
 import { Configuration } from '@/config/settings.config';
 import { getObjectValue, type ObjectValue } from '@/helpers/objects.helper';
-import { replaceVars } from '@/helpers/string.helper';
+import { replaceVars, toKebabCase } from '@/helpers/string.helper';
 import {
 	buildSrcPath,
 	getErrorMessage,
@@ -136,6 +136,22 @@ function lookup(key: string): MessageLookup {
 	}
 
 	return { found: true, value };
+}
+
+/**
+ * The message namespace of an entity. Namespaces are feature folders (`cash-flow`) while
+ * entities are named after their table (`cash_flow`), and a feature's main table is its
+ * folder name with underscores for hyphens — so the conversion is all it takes.
+ *
+ * A secondary table kept in another feature's folder (`brand_content` in `brand`) maps to a
+ * namespace that does not exist and still falls back. Pointing it at the parent's keys
+ * instead would read wrong: `brand.history.created` says "Brand #12" for a content row's id.
+ */
+export function entityNamespace(entityName: string): string {
+	return toKebabCase(entityName, {
+		preserveCase: false,
+		preserveUnderscores: false,
+	});
 }
 
 /**
