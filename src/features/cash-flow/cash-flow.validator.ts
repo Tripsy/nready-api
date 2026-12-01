@@ -118,10 +118,13 @@ export class CashFlowValidator extends BaseValidator<typeof validatorMessages> {
 			onlyPositive: false,
 			allowDecimals: AMOUNT_DECIMALS,
 		}),
+		// 0 is a valid rate (VAT-exempt categories, 0%-rated sales); `onlyPositive` would reject it
 		vat_rate: this.validateNumber(this.getMessage('invalid_vat_rate'), {
 			required: true,
-			onlyPositive: true,
+			onlyPositive: false,
 			allowDecimals: 2,
+		}).refine((value) => value >= 0, {
+			message: this.getMessage('invalid_vat_rate'),
 		}),
 		// Optional: the service applies the deployment's configured currency when omitted
 		currency: this.currencySchema().optional(),
@@ -172,9 +175,14 @@ export class CashFlowValidator extends BaseValidator<typeof validatorMessages> {
 			}),
 			vat_rate: this.validateNumber(this.getMessage('invalid_vat_rate'), {
 				required: false,
-				onlyPositive: true,
+				onlyPositive: false,
 				allowDecimals: 2,
-			}),
+			}).refine(
+				(value) => value === null || value === undefined || value >= 0,
+				{
+					message: this.getMessage('invalid_vat_rate'),
+				},
+			),
 			currency: this.currencySchema().optional(),
 			external_reference: this.validateString(
 				this.getMessage('invalid_external_reference'),

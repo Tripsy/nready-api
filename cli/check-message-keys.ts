@@ -196,25 +196,23 @@ async function main(): Promise<void> {
 	let dynamicCount = 0;
 
 	for (const { filePath, content } of files) {
-		const lines = content.split('\n');
-
 		dynamicCount += content.match(DYNAMIC_CALL)?.length ?? 0;
 
-		lines.forEach((line, index) => {
-			for (const match of line.matchAll(STATIC_KEY)) {
-				const key = match[1];
+		// Matched over the whole file, not per line: the formatter breaks a long call into
+		// `lang(` and the key on the next line, which a line-by-line scan never sees
+		for (const match of content.matchAll(STATIC_KEY)) {
+			const key = match[1];
 
-				checkedKeys.add(key);
+			checkedKeys.add(key);
 
-				if (!hasMessage(key)) {
-					findings.push({
-						key,
-						file: path.relative(process.cwd(), filePath),
-						line: index + 1,
-					});
-				}
+			if (!hasMessage(key)) {
+				findings.push({
+					key,
+					file: path.relative(process.cwd(), filePath),
+					line: content.slice(0, match.index).split('\n').length,
+				});
 			}
-		});
+		}
 	}
 
 	const validator = scanValidatorMessages(files);

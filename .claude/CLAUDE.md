@@ -207,6 +207,9 @@ factories in `helpers/hook.helper.ts` - `createNotification` (after commit, logs
 
 ### Configuration
 
+**`cash_flow.amount` is net in the API and DB; people enter and read gross.** UI forms send
+`calcNetAmount(gross, vat_rate)`, lists show `gross_amount`.
+
 `src/config/settings.config.ts` centralizes all settings behind `Configuration.get('dot.path')`,
 sourced from env vars with defaults, built once and cached. The key is **type-checked** against the
 shape of `loadSettings()` and the return type is inferred - don't add `as string` / `as number` at
