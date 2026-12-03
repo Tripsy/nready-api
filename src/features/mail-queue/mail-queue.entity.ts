@@ -13,8 +13,15 @@ import type { EmailContent } from '@/features/template/template.entity';
 import { EntityIdAbstract } from '@/shared/abstracts/entity-id.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 
+/*
+ * `pending` -> `sending` -> `sent` | `error`. `sending` is the worker's claim on the row: only a
+ * `pending` row can move to it, in one conditional UPDATE, so of two jobs that carry the same row
+ * exactly one sends. A failed attempt that BullMQ will retry puts the row back to `pending`;
+ * `error` is written on the last attempt only and is final.
+ */
 export const MailQueueStatusEnum = {
 	PENDING: 'pending',
+	SENDING: 'sending',
 	SENT: 'sent',
 	ERROR: 'error',
 } as const;

@@ -25,7 +25,7 @@ export function getMailQueueEntityMock(): MailQueueEntity {
 			name: 'From Name',
 			address: 'from@sample.com',
 		},
-		status: MailQueueStatusEnum.ERROR,
+		status: MailQueueStatusEnum.SENT,
 		sent_at: createPastDate(28800),
 		created_at: createPastDate(24000),
 		updated_at: createPastDate(25000),

@@ -12,6 +12,7 @@ import { getTemplateRepository } from '@/features/template/template.repository';
 import { getErrorMessage } from '@/helpers/system.helper';
 import { getEmailService } from '@/providers/email/email-service.factory';
 import { getSystemLogger } from '@/providers/logger.provider';
+import getEmailQueue from '@/queues/email.queue';
 import type {
 	EmailAddressType,
 	SendEmailArgs,
@@ -136,11 +137,22 @@ export function prepareEmailContent(template: EmailTemplate): EmailContent {
 	}
 }
 
+/**
+ * Stores the mail as a `pending` row, then pushes it to the email queue.
+ *
+ * The body is rendered before the row is written, so a template that cannot render fails the
+ * caller and stores nothing. The push happens only once `save()` has committed: a job added from
+ * inside the insert's transaction could outlive a rolled-back row, or reach the worker before the
+ * row is visible. A failed push does not fail the caller - the row is stored as `pending`, and
+ * `requeue-mail-queue.cron.ts` pushes it again.
+ */
 export async function queueEmail(
 	template: EmailTemplate,
 	to: EmailAddressType,
 	from?: EmailAddressType,
 ): Promise<void> {
+	const emailContent = prepareEmailContent(template);
+
 	const mailQueueEntity = new MailQueueEntity();
 	mailQueueEntity.template_id = template.id;
 	mailQueueEntity.language = template.language;
@@ -149,6 +161,61 @@ export async function queueEmail(
 	mailQueueEntity.from = from;
 
 	await getMailQueueRepository().save(mailQueueEntity);
+
+	try {
+		await enqueueEmail({
+			mailQueueId: mailQueueEntity.id,
+			emailContent: emailContent,
+			to: to,
+			from: from,
+		});
+	} catch (error: unknown) {
+		getSystemLogger().error(
+			error,
+			`Mail queue ${mailQueueEntity.id} not pushed to the email queue: ${getErrorMessage(error)}`,
+		);
+	}
+}
+
+/**
+ * Rebuilds a stored row's job payload - renders its content again, which throws on a template
+ * that no longer renders.
+ */
+export function buildEmailQueueData(
+	mailQueue: Pick<
+		MailQueueEntity,
+		'id' | 'language' | 'content' | 'to' | 'from'
+	>,
+): EmailQueueData {
+	return {
+		mailQueueId: mailQueue.id,
+		emailContent: prepareEmailContent({
+			language: mailQueue.language,
+			content: mailQueue.content,
+		}),
+		to: mailQueue.to as EmailAddressType,
+		from: mailQueue.from as EmailAddressType | undefined,
+	};
+}
+
+/**
+ * Pushes a `mail_queue` row to the email queue. The job id is the row id, so BullMQ ignores a
+ * push for a row it already holds as waiting, delayed or active - the original push and the
+ * requeue sweeper can race freely. A completed job is removed, and from then on the worker's
+ * claim on the row (`pending` -> `sending`) is what keeps a later push from sending it again.
+ *
+ * A no-op under `test`, where the queue does not exist.
+ */
+export async function enqueueEmail(data: EmailQueueData): Promise<void> {
+	await getEmailQueue()?.add('email:queue', data, {
+		jobId: data.mailQueueId,
+		removeOnComplete: true,
+		attempts: Configuration.get('mail.queue.attempts'),
+		backoff: {
+			type: 'exponential',
+			delay: Configuration.get('mail.queue.backoff_delay'),
+		},
+	});
 }
 
 export async function sendEmail(data: SendEmailArgs): Promise<void> {

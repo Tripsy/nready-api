@@ -22,7 +22,7 @@ const entitySample = getMailQueueEntityMock() as unknown as Record<
  * moved by the worker that sends it. There is no create - queueing mail is not something a caller
  * does over HTTP - no update, and no resend.
  */
-const lifecycleNote = `A row lands as ${MailQueueStatusEnum.PENDING} and a job is pushed to the email queue as it is inserted; the worker sends it and writes back ${MailQueueStatusEnum.SENT}, or ${MailQueueStatusEnum.ERROR} with the message, retrying up to three times with an exponential backoff. sent_at is stamped on both outcomes, so it is when the last attempt finished rather than proof anything was delivered`;
+const lifecycleNote = `A row lands as ${MailQueueStatusEnum.PENDING} and is pushed to the email queue once stored. The worker claims it as ${MailQueueStatusEnum.SENDING} before sending, so a row is sent by one job only, then writes ${MailQueueStatusEnum.SENT} with sent_at. A failed send goes back to ${MailQueueStatusEnum.PENDING} with the message in error and is retried with an exponential backoff (three attempts by default); the last failure writes ${MailQueueStatusEnum.ERROR}, which is final. sent_at is stamped on success only. A row left ${MailQueueStatusEnum.PENDING}, or stuck in ${MailQueueStatusEnum.SENDING}, is pushed again by a sweeper every ten minutes`;
 
 export const docs: Record<
 	keyof typeof mailQueueController,

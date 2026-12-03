@@ -215,6 +215,15 @@ function loadSettings() {
 			encryption: process.env.MAIL_ENCRYPTION === 'true',
 			username: process.env.MAIL_USERNAME || '',
 			password: process.env.MAIL_PASSWORD || '',
+			queue: {
+				/** Send attempts per mail, the first included, before the row is marked `error`. */
+				attempts: parseInt(process.env.MAIL_QUEUE_ATTEMPTS || '3', 10),
+				/** First retry delay (ms); BullMQ doubles it on each further attempt. */
+				backoff_delay: parseInt(
+					process.env.MAIL_QUEUE_BACKOFF_DELAY || '5000',
+					10,
+				),
+			},
 		},
 		filter: {
 			limit: 20,

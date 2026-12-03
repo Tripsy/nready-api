@@ -3,6 +3,7 @@ import { Configuration } from '@/config/settings.config';
 import { MailQueueStatusEnum } from '@/features/mail-queue/mail-queue.entity';
 import { getMailQueueRepository } from '@/features/mail-queue/mail-queue.repository';
 import { createCurrentDate } from '@/helpers/date.helper';
+import { getErrorMessage } from '@/helpers/system.helper';
 import { type EmailQueueData, sendEmail } from '@/providers/email.provider';
 import { getSystemLogger } from '@/providers/logger.provider';
 
@@ -15,41 +16,72 @@ import { getSystemLogger } from '@/providers/logger.provider';
  */
 let emailWorker: Worker<EmailQueueData> | null = null;
 
-async function processEmailJob(job: Job<EmailQueueData>): Promise<void> {
+/**
+ * Delivery is at least once, made effectively once by the claim: the job moves its row from
+ * `pending` to `sending` in one conditional UPDATE and sends only if that UPDATE took the row. A
+ * second job for the same row - a requeue racing the original push, a stalled job BullMQ runs
+ * again - finds it no longer `pending` and completes without sending.
+ *
+ * A failed send puts the row back to `pending` and rethrows, so BullMQ's `attempts` / `backoff`
+ * retry it; the last attempt writes `error` instead, which nothing picks up again. `sent_at` is
+ * stamped on success only.
+ *
+ * A send that succeeds but whose `sent` write fails leaves the row `sending`. The requeue sweeper
+ * resets a stale `sending` row to `pending`, so that mail goes out a second time - the one
+ * duplicate this design accepts, since whether the provider delivered it is unknowable here.
+ */
+export async function processEmailJob(job: Job<EmailQueueData>): Promise<void> {
 	const { mailQueueId, emailContent, to, from } = job.data;
+	const repository = getMailQueueRepository();
 
-	try {
+	const claim = await repository.update(
+		{ id: mailQueueId, status: MailQueueStatusEnum.PENDING },
+		{ status: MailQueueStatusEnum.SENDING },
+	);
+
+	if (!claim.affected) {
 		getSystemLogger().info(
-			`Processing email job ${job.id} for mailQueueId: ${mailQueueId}`,
+			`Email job ${job.id} skipped: mail queue ${mailQueueId} is not pending`,
 		);
 
+		return;
+	}
+
+	try {
 		await sendEmail({
 			content: emailContent,
 			to: to,
 			from: from,
 		});
+	} catch (error: unknown) {
+		const errorMessage = getErrorMessage(error);
 
-		await getMailQueueRepository().update(mailQueueId, {
-			status: MailQueueStatusEnum.SENT,
-			error: null,
-			sent_at: createCurrentDate(),
+		// `attemptsMade` counts the failures before this one
+		const isLastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+
+		await repository.update(mailQueueId, {
+			status: isLastAttempt
+				? MailQueueStatusEnum.ERROR
+				: MailQueueStatusEnum.PENDING,
+			error: errorMessage,
 		});
-
-		getSystemLogger().info(`Successfully processed email job ${job.id}`);
-	} catch (error) {
-		const errorMessage =
-			error instanceof Error ? error.message : 'Unknown error';
 
 		getSystemLogger().error(
-			`Failed to process email job ${job.id}: ${errorMessage}`,
+			`Email job ${job.id} failed (attempt ${job.attemptsMade + 1}): ${errorMessage}`,
 		);
 
-		await getMailQueueRepository().update(mailQueueId, {
-			status: MailQueueStatusEnum.ERROR,
-			error: errorMessage,
-			sent_at: createCurrentDate(),
-		});
+		throw error;
 	}
+
+	await repository.update(mailQueueId, {
+		status: MailQueueStatusEnum.SENT,
+		error: null,
+		sent_at: createCurrentDate(),
+	});
+
+	getSystemLogger().info(
+		`Email job ${job.id} sent mail queue ${mailQueueId}`,
+	);
 }
 
 export function startEmailWorker(): Worker<EmailQueueData> {
@@ -74,6 +106,14 @@ export function startEmailWorker(): Worker<EmailQueueData> {
 			password: Configuration.get('redis.password'),
 		},
 		concurrency: 5,
+		/*
+		 * BullMQ's defaults, spelled out because the claim depends on them: a job whose lock
+		 * lapses (a send stuck past 30s, a killed process) is run once more, finds its row
+		 * already `sending` and completes without sending. The row is then recovered by the
+		 * requeue sweeper, not by BullMQ.
+		 */
+		lockDuration: 30000,
+		maxStalledCount: 1,
 	});
 
 	// Worker-level errors (Redis connection issues, etc.)
