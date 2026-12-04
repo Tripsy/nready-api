@@ -4,9 +4,9 @@
  * (`image.sources.ts`) - the product's for a product or a variant, the article's for an article -
  * or nothing when none is listed for the row.
  *
- * The bytes of an image live in the frontend project (`IMAGE_SAVE_PATH` is a `nready-ui`
- * setting), so a tool over there has to be able to ask this database what files it is
- * expected to hold - `nready-ui/.claude/scripts/fetch-seed-images.sh` is the caller.
+ * The seed writes rows only, so the tool that downloads their files has to be able to ask this
+ * database what files it is expected to hold - `.claude/scripts/fetch-seed-images.sh` is the
+ * caller, and runs it in the container.
  *
  * Usage: npx tsx cli/list-image-paths.ts [section]   (default: article)
  */
@@ -139,7 +139,7 @@ try {
  * enough to end the process, because importing the entity graph opens handles this tool never
  * asked for and only `server.ts` closes (the Redis client among them). Without this the paths
  * are printed and the process then hangs - and the caller,
- * `nready-ui/.claude/scripts/fetch-seed-images.sh`, reads them through a command substitution,
+ * `.claude/scripts/fetch-seed-images.sh`, reads them through a command substitution,
  * which waits for EOF and so waits forever.
  */
 process.exit(0);

@@ -17,6 +17,9 @@
 		"db_delete_missing_filter": "Failed to delete entries; No filter were provided",
 		"db_restore_missing_filter": "Failed to restore entries; No filter were provided",
 		"db_select_count_while_using_groups": "Cannot use count while using groups",
+		"upload_too_large": "The file is too large",
+		"unsupported_media": "The file type is not supported",
+		"upload_invalid": "The upload could not be read; send one file as multipart/form-data",
 		"status_unchanged": "Status unchanged (eg: {{status}})",
 		"status_update_not_allowed": "Invalid status transition from {{currentStatus}} to {{newStatus}}"
 	},

@@ -204,6 +204,35 @@ function loadSettings() {
 				logStream: process.env.AWS_CLOUDWATCH_LOG_STREAM || hostname(),
 			},
 		},
+		storage: {
+			// 'local' or 's3' - where new uploads go. Existing files are read and removed
+			// through the backend their image row names, whatever this is set to.
+			driver: process.env.IMAGE_STORAGE || 'local',
+			maxSizeBytes: parseInt(
+				process.env.IMAGE_MAX_SIZE_BYTES || `${10 * 1024 * 1024}`,
+				10,
+			),
+			local: {
+				// Relative to the process root (`dist/` in the production image); production
+				// mounts a volume over it.
+				root: process.env.IMAGE_SAVE_PATH || 'storage/uploads',
+				// Seconds a client may cache a served file. Paths never change content, so
+				// only a permission revoked meanwhile is what this delays.
+				cacheMaxAge: parseInt(
+					process.env.IMAGE_CACHE_MAX_AGE || '3600',
+					10,
+				),
+			},
+			s3: {
+				bucket: process.env.AWS_S3_BUCKET || '',
+				// Long enough for a slow page load and a retry, short enough that a URL
+				// leaked through a referrer or a screenshot is dead by the time it is tried.
+				presignTtl: parseInt(
+					process.env.AWS_S3_PRESIGN_TTL || '300',
+					10,
+				),
+			},
+		},
 		mail: {
 			provider: process.env.MAIL_PROVIDER || 'smtp', // 'smtp' or 'ses'
 			from: {

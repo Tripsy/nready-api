@@ -23,9 +23,8 @@ import type { EntityId } from '@/shared/types/entity-id.type';
  * Cover art for the public site: article covers, product covers, and the per-variant galleries
  * a catalog listing variants draws from.
  *
- * Only the rows are seeded here - the bytes live in the **frontend** container, under
- * `nready-ui/public/uploads/`, because `IMAGE_SAVE_PATH` is a frontend setting and the UI is
- * what writes and serves uploads. `nready-ui/.claude/scripts/fetch-seed-images.sh` fetches
+ * Only the rows are seeded here - the bytes go under `storage/uploads/` (`IMAGE_SAVE_PATH`,
+ * local storage), and `.claude/scripts/fetch-seed-images.sh` fetches
  * files for exactly the paths below; a row without its file renders as a broken image, so
  * run the two together.
  *

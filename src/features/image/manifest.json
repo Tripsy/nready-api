@@ -1,6 +1,6 @@
 {
 	"name": "image",
-	"version": "1.1.0",
+	"version": "1.2.0",
 	"relativePath": "/image",
 	"entities": ["image", "image-content"],
 	"depends_on": [],

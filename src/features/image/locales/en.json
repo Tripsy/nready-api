@@ -16,7 +16,11 @@
 		"invalid_section": "Invalid section"
 	},
 	"error": {
-		"not_found": "Image not found"
+		"not_found": "Image not found",
+		"unsupported_file": "The file is not a supported image (JPEG, PNG, GIF or WebP)",
+		"missing_file": "No file was sent",
+		"invalid_path": "The path is not an upload of this section",
+		"path_in_use": "The file is still in use"
 	},
 	"success": {
 		"create": "Image created successfully",

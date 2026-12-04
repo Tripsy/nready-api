@@ -10,7 +10,7 @@
  * and it covers part of the catalog on purpose (see `image.seed.ts`). A label or title missing
  * from these lists is not an error: its row falls back to a random picsum photo.
  *
- * The files are fetched by `nready-ui/.claude/scripts/fetch-seed-images.sh`, which asks
+ * The files are fetched by `.claude/scripts/fetch-seed-images.sh`, which asks
  * `cli/list-image-paths.ts` for the URL of each row. They are Commons uploads under their own
  * free licenses (mostly CC BY-SA), which is fine for demo data on a development machine and is
  * the reason none of this may be copied into a real catalog as it stands.

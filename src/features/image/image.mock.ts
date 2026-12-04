@@ -20,7 +20,7 @@ export function getImageEntityMock(): ImageEntity {
 		entity_id: mockId(1),
 		image_type: ImageTypeEnum.GALLERY,
 		storage: ImageStorageEnum.LOCAL,
-		path: '/products/pepsi.jpg',
+		path: `product/${mockId(1)}/pepsi.jpg`,
 		properties: {
 			width: 240,
 			height: 240,
@@ -42,7 +42,7 @@ export const imageInputPayloads = {
 		entity_id: mockId(1),
 		image_type: ImageTypeEnum.GALLERY,
 		storage: ImageStorageEnum.LOCAL,
-		path: '/products/pepsi.jpg',
+		path: `product/${mockId(1)}/pepsi.jpg`,
 		properties: {
 			width: 240,
 			height: 240,
@@ -64,7 +64,7 @@ export const imageInputPayloads = {
 		entity_id: mockId(1),
 		image_type: ImageTypeEnum.GALLERY,
 		storage: ImageStorageEnum.LOCAL,
-		path: '/products/pepsi.jpg',
+		path: `product/${mockId(1)}/pepsi.jpg`,
 		properties: {
 			width: 240,
 			height: 240,

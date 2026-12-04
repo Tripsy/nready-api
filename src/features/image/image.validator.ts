@@ -199,6 +199,27 @@ export class ImageValidator extends BaseValidator<typeof validatorMessages> {
 		),
 	});
 
+	/** Multipart form fields, beside the `file` part multer takes off the body. */
+	readonly upload = z.object({
+		section: this.validateEnum(
+			ImageSectionEnum,
+			this.getMessage('invalid_section'),
+		),
+		entity_id: this.validateId(this.getMessage('invalid_entity_id')),
+	});
+
+	readonly discardUpload = z.object({
+		section: this.validateEnum(
+			ImageSectionEnum,
+			this.getMessage('invalid_section'),
+		),
+		path: this.validateString(this.getMessage('invalid_path')),
+	});
+
+	readonly file = z.object({
+		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
+	});
+
 	readonly orderUpdate = z.object({
 		section: this.validateEnum(
 			ImageSectionEnum,

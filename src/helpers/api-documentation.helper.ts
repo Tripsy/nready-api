@@ -132,6 +132,12 @@ export class ApiDocumentation {
 			case 409:
 				description = sharedMessages.error.conflict;
 				break;
+			case 413:
+				description = sharedMessages.error.upload_too_large;
+				break;
+			case 415:
+				description = sharedMessages.error.unsupported_media;
+				break;
 			case 422:
 				description = sharedMessages.error.check_errors;
 				content.errors = this.displayErrors();

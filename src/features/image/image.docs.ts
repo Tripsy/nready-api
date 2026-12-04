@@ -6,6 +6,7 @@ import {
 	ImageStatusEnum,
 	ImageStorageEnum,
 	ImageTypeEnum,
+	PUBLIC_IMAGE_SECTIONS,
 	STATUS_TRANSITIONS,
 } from '@/features/image/image.entity';
 import {
@@ -27,12 +28,12 @@ const statusTransitionNote = Object.entries(STATUS_TRANSITIONS)
 	.join('; ');
 
 /**
- * The row records where a file already is; it never carries the file. Whoever uploads writes it to
- * the storage backend first and registers the result here, which is why `storage` and `path` are
- * plain input rather than something this feature derives.
+ * The row records where a file already is; it never carries the file. The client stores it first
+ * through `upload` and registers what that answered, which is why `storage`, `path` and
+ * `properties` are input here.
  */
 const storageNote =
-	'This endpoint registers a file that is already stored: storage and path describe where it landed, and nothing here reads, moves or verifies it';
+	'This endpoint registers a file stored by POST /images/upload: send back the storage, path and properties it answered. A path that is not an upload for this section and entity is rejected';
 
 const contentsFormat =
 	'[{ language: string; title?: string; description?: string }]';
@@ -109,6 +110,78 @@ export const docs: Record<keyof typeof imageController, ApiInputDocumentation> =
 					},
 				},
 				sample: imageInputPayloads.create,
+			},
+		}),
+		upload: helperApiInputDocumentation({
+			description: 'Store an image file for a target',
+			withBearerAuth: true,
+			success: {
+				status: 201,
+				description: 'The stored file, ready to register with create',
+				dataSample: {
+					storage: ImageStorageEnum.LOCAL,
+					path: `${ImageSectionEnum.PRODUCT}/${entitySample.entity_id}/0b6a2f0e-5d1c-4f7a-9a51-3c2e8d7b1f40.png`,
+					properties: {
+						width: 1000,
+						height: 1000,
+						size: 48213,
+						mime: ImageMimeEnum.PNG,
+					},
+				},
+			},
+			withAuthErrors: true,
+			withErrors: [400, 413, 415, 422],
+			request: {
+				notes: `multipart/form-data with one file. The format is read from the bytes: JPEG, PNG, GIF or WebP, up to ${Configuration.get('storage.maxSizeBytes')} bytes. Authorized as an update of the target's section (a product variant's under product)`,
+				body: {
+					file: {
+						type: 'string',
+						required: true,
+						format: 'binary',
+					},
+					...targetParams,
+				},
+			},
+		}),
+		discardUpload: helperApiInputDocumentation({
+			description: 'Remove a stored file that was never registered',
+			withBearerAuth: true,
+			success: {
+				status: 200,
+				description: 'The file was removed',
+			},
+			withAuthErrors: true,
+			withErrors: [400, 409, 422],
+			request: {
+				notes: 'For an upload whose create failed. Refused with 409 while an image row points at the path. Authorized as an update of the section, or as image delete',
+				body: {
+					section: targetParams.section,
+					path: {
+						type: 'string',
+						required: true,
+						condition: 'the path upload answered',
+					},
+				},
+			},
+		}),
+		file: helperApiInputDocumentation({
+			description: 'Get the image file',
+			withBearerAuth: true,
+			success: {
+				status: 200,
+				description:
+					'The file bytes for local storage; a 302 to a short-lived presigned URL for S3',
+			},
+			withAuthErrors: true,
+			withErrors: [404],
+			request: {
+				notes: `An active image in ${PUBLIC_IMAGE_SECTIONS.join(', ')} is readable without signing in; any other needs read on its section`,
+				params: {
+					id: {
+						type: 'string',
+						required: true,
+					},
+				},
 			},
 		}),
 		read: helperApiInputDocumentation({
