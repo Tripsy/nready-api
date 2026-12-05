@@ -135,15 +135,20 @@ class ProductPublicController extends BaseController {
 					.slice(0, 32),
 			),
 			async () => {
-				const [entries, total] =
+				const [entries, hasMore] =
 					await this.productService.findByFilterPublic(data);
 
+				/*
+				 * `has_more` in place of the `total` other listings carry - see
+				 * `findByFilterPublic`. The storefront's infinite feed is the only reader, and
+				 * all it asks is whether to fetch the next page.
+				 */
 				return {
 					entries: entries,
 					pagination: {
 						page: data.page,
 						limit: data.limit,
-						total: total,
+						has_more: hasMore,
 					},
 					query: data,
 				};

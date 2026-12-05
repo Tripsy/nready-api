@@ -2357,16 +2357,23 @@ export class ProductService {
 			query.orderBy(OrderByEnum.ID, data.direction);
 		}
 
-		const [entries, total] = await query
-			.pagination(data.page, data.limit)
-			.all(true);
+		/*
+		 * No count: the storefront only needs to know whether to ask for another page, and at
+		 * catalog scale the `COUNT(DISTINCT product.id)` was the one listing query still linear
+		 * in the sellable catalog. The extra row is trimmed before anything is attached to it.
+		 */
+		const rows = await query
+			.paginationWithLookahead(data.page, data.limit)
+			.all();
+		const hasMore = rows.length > data.limit;
+		const entries = hasMore ? rows.slice(0, data.limit) : rows;
 
 		const withVariants = await this.attachGrossPrices(
 			await this.attachVariants(entries, data.filter.language),
 			await vatRateService.resolverFor(),
 		);
 
-		return [await this.attachCoverImages(withVariants), total] as const;
+		return [await this.attachCoverImages(withVariants), hasMore] as const;
 	}
 
 	public async findByFilter(

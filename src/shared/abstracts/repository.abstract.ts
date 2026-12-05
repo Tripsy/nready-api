@@ -300,6 +300,19 @@ abstract class RepositoryAbstract<TEntity extends ObjectLiteral> {
 		return this;
 	}
 
+	/**
+	 * A page plus one row past it, so the caller learns whether another page follows without a
+	 * count - read it with `all()` and trim the extra row (`hasMore` = more than `limit` came
+	 * back). A count over a joined, filtered listing is a `COUNT(DISTINCT ...)` over every match,
+	 * linear in the result set, while the extra row costs one more id on a plan that already
+	 * stops at the limit.
+	 */
+	paginationWithLookahead(page: number = 1, limit: number = 10): this {
+		this.query.skip((page - 1) * limit).take(limit + 1);
+
+		return this;
+	}
+
 	all(): Promise<TEntity[]>;
 	all(withCount: false): Promise<TEntity[]>;
 	all(withCount: true): Promise<[TEntity[], number]>;

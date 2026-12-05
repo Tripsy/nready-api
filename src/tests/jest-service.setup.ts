@@ -26,6 +26,7 @@ export function createMockQuery() {
 		filterByOverdue: jest.fn().mockReturnThis(),
 		orderBy: jest.fn().mockReturnThis(),
 		pagination: jest.fn().mockReturnThis(),
+		paginationWithLookahead: jest.fn().mockReturnThis(),
 		withDeleted: jest.fn().mockReturnThis(),
 
 		// Methods from RepositoryAbstract

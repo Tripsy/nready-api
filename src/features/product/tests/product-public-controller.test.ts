@@ -43,7 +43,7 @@ describe(controller, () => {
 	it('find should answer an unauthenticated caller', async () => {
 		jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
 			[publicEntry],
-			1,
+			false,
 		]);
 
 		const response = await request(app).get(basePath);
@@ -52,6 +52,11 @@ describe(controller, () => {
 			expect(response.status).toBe(200);
 			expect(response.body).toHaveProperty('success', true);
 			expect(response.body.data.entries).toHaveLength(1);
+			expect(response.body.data.pagination).toEqual({
+				page: 1,
+				limit: expect.any(Number),
+				has_more: false,
+			});
 		}, response);
 	});
 
@@ -127,7 +132,7 @@ describe(controller, () => {
 	it('find only ever reaches the public listing method', async () => {
 		const findByFilterPublic = jest
 			.spyOn(productService, 'findByFilterPublic')
-			.mockResolvedValue([[], 0]);
+			.mockResolvedValue([[], false]);
 
 		const findByFilter = jest.spyOn(productService, 'findByFilter');
 
@@ -176,7 +181,7 @@ describe(controller, () => {
 
 		jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
 			[],
-			0,
+			false,
 		]);
 
 		await request(app).get(`${basePath}?page=1&filter[language]=en`);
@@ -210,7 +215,7 @@ describe(controller, () => {
 		it('find and read are shareable', async () => {
 			jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
 				[publicEntry],
-				1,
+				false,
 			]);
 			jest.spyOn(productService, 'resolvePublicRef').mockResolvedValue(
 				entity,
@@ -229,7 +234,7 @@ describe(controller, () => {
 		it('answers 304 to a revalidation with the current ETag', async () => {
 			jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
 				[publicEntry],
-				1,
+				false,
 			]);
 
 			const first = await request(app).get(basePath);

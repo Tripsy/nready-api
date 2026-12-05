@@ -1195,7 +1195,7 @@ describe('ProductService', () => {
 		}
 
 		beforeEach(() => {
-			mockProduct.query.all.mockResolvedValue([[], 0] as never);
+			mockProduct.query.all.mockResolvedValue([] as never);
 			jest.spyOn(vatRateService, 'resolverFor').mockResolvedValue(
 				{} as never,
 			);
@@ -1223,6 +1223,78 @@ describe('ProductService', () => {
 			expect(mockProduct.query.orderBy.mock.calls).toEqual([
 				[OrderByEnum.ID, OrderDirectionEnum.DESC],
 			]);
+		});
+	});
+
+	/**
+	 * The listing answers "is there another page" instead of a total: it reads one row past the
+	 * page and drops it before anything is attached, so the caller never sees it.
+	 */
+	describe('findByFilterPublic lookahead', () => {
+		const limit = productOutputPayloads.publicFind.limit;
+
+		function rows(count: number) {
+			return Array.from({ length: count }, (_, index) => ({
+				id: mockId(index + 1),
+			}));
+		}
+
+		beforeEach(() => {
+			jest.spyOn(vatRateService, 'resolverFor').mockResolvedValue(
+				{} as never,
+			);
+
+			// Private steps that would reach the database - passed through unchanged
+			const attachments = service as unknown as Record<
+				'attachVariants' | 'attachGrossPrices' | 'attachCoverImages',
+				(entries: unknown[]) => Promise<unknown[]>
+			>;
+
+			for (const name of [
+				'attachVariants',
+				'attachGrossPrices',
+				'attachCoverImages',
+			] as const) {
+				jest.spyOn(attachments, name).mockImplementation(
+					async (entries) => entries,
+				);
+			}
+		});
+
+		it('reads one row past the page and counts nothing', async () => {
+			mockProduct.query.all.mockResolvedValue([] as never);
+
+			await service.findByFilterPublic(productOutputPayloads.publicFind);
+
+			expect(
+				mockProduct.query.paginationWithLookahead,
+			).toHaveBeenCalledWith(
+				productOutputPayloads.publicFind.page,
+				limit,
+			);
+			expect(mockProduct.query.all).toHaveBeenCalledWith();
+		});
+
+		it('trims the extra row and reports more', async () => {
+			mockProduct.query.all.mockResolvedValue(rows(limit + 1) as never);
+
+			const [entries, hasMore] = await service.findByFilterPublic(
+				productOutputPayloads.publicFind,
+			);
+
+			expect(entries).toHaveLength(limit);
+			expect(hasMore).toBe(true);
+		});
+
+		it('reports no more on a short page', async () => {
+			mockProduct.query.all.mockResolvedValue(rows(limit) as never);
+
+			const [entries, hasMore] = await service.findByFilterPublic(
+				productOutputPayloads.publicFind,
+			);
+
+			expect(entries).toHaveLength(limit);
+			expect(hasMore).toBe(false);
 		});
 	});
 
