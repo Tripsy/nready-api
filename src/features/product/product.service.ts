@@ -1422,12 +1422,11 @@ export class ProductService {
 			),
 		];
 
-		const definitions = categoryIds.length
-			? await productCategoryAttributeService.resolveDefinitionsByLabel(
-					categoryIds,
-					ProductCategoryAttributeScopeEnum.VARIANT,
-				)
-			: new Map<EntityId, ProductCategoryAttributeEntity>();
+		const definitions =
+			await productCategoryAttributeService.resolveLayoutByLabel(
+				categoryIds,
+				ProductCategoryAttributeScopeEnum.VARIANT,
+			);
 
 		const sortOrderOf = (label_id: EntityId): number =>
 			definitions.get(label_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
@@ -1747,12 +1746,11 @@ export class ProductService {
 			...new Set(entry.categories?.map((link) => link.category_id) ?? []),
 		];
 
-		const definitions = categoryIds.length
-			? await productCategoryAttributeService.resolveDefinitionsByLabel(
-					categoryIds,
-					ProductCategoryAttributeScopeEnum.PRODUCT,
-				)
-			: new Map<EntityId, ProductCategoryAttributeEntity>();
+		const definitions =
+			await productCategoryAttributeService.resolveLayoutByLabel(
+				categoryIds,
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
 
 		const sortOrderOf = (label_id: EntityId): number =>
 			definitions.get(label_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
@@ -2204,7 +2202,7 @@ export class ProductService {
 		}
 
 		const definitions =
-			await productCategoryAttributeService.resolveDefinitionsByLabel(
+			await productCategoryAttributeService.resolveLayoutByLabel(
 				categoryIds,
 				ProductCategoryAttributeScopeEnum.PRODUCT,
 			);

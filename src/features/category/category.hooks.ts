@@ -1,0 +1,29 @@
+import { createNotification } from '@/helpers/hook.helper';
+import type { EntityId } from '@/shared/types/entity-id.type';
+
+/**
+ * What `category` tells the features built on its tree, after the write has committed.
+ *
+ * A move re-roots a whole subtree, so anything derived from a category's ancestry - not from the
+ * category row itself - goes stale without one of its own rows being written. `product` answers:
+ * it caches the attribute definitions a set of categories inherits through the closure table
+ * (`ProductCategoryAttributeService.resolveLayoutByLabel`). It depends on `category` and registers
+ * from its bootstrap, so `category` imports nothing of it.
+ *
+ * A notification: the move is committed by the time it is raised, and a failing handler is
+ * logged rather than handed back to the editor as a 500 for a move that already happened.
+ */
+
+export type CategoryMovedPayload = {
+	/** The moved category and every descendant - each one's ancestry changed */
+	ids: EntityId[];
+};
+
+const categoryMoved = createNotification<CategoryMovedPayload>(
+	'A handler failed for a moved category',
+);
+
+export const registerCategoryMovedHandler = categoryMoved.register;
+
+/** Raised once per move, after commit; nothing without an answering feature. */
+export const notifyCategoryMoved = categoryMoved.notify;

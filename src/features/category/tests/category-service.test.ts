@@ -11,6 +11,10 @@ import {
 	CategoryTypeEnum,
 } from '@/features/category/category.entity';
 import {
+	type CategoryMovedPayload,
+	registerCategoryMovedHandler,
+} from '@/features/category/category.hooks';
+import {
 	categoryInputPayloads,
 	categoryOutputPayloads,
 	getCategoryEntityMock,
@@ -381,11 +385,18 @@ describe('CategoryService', () => {
 				.spyOn(CategoryContentRepository, 'saveContent')
 				.mockResolvedValue(undefined);
 
-			const result = await serviceCategory.updateDataWithContent(
-				entry,
-				updateData,
+			// Bootstraps do not run under `test`, so the slot is empty until filled here
+			const onMoved = jest.fn(
+				async (_payload: CategoryMovedPayload) => {},
 			);
+			registerCategoryMovedHandler(onMoved);
 
+			const result = await serviceCategory
+				.updateDataWithContent(entry, updateData)
+				.finally(() => registerCategoryMovedHandler(null));
+
+			// The subtree whose ancestry changed - `findDescendants` includes the node itself
+			expect(onMoved).toHaveBeenCalledWith({ ids: [mockId(1)] });
 			expect(transaction).toHaveBeenCalled();
 			expect(entry.parent).toEqual({ id: updateData.parent_id });
 			// The move lands it in a group it was never ordered against.

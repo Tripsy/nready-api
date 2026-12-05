@@ -18,6 +18,7 @@ import type {
 } from '@/features/product/product-category-attribute.repository';
 import { ProductCategoryAttributeService } from '@/features/product/product-category-attribute.service';
 import type { ProductCategoryAttributeValidator } from '@/features/product/product-category-attribute.validator';
+import { cacheProvider } from '@/providers/cache.provider';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import { MeasureUnitEnum } from '@/shared/types/measure-unit.type';
 import {
@@ -622,6 +623,102 @@ describe('ProductCategoryAttributeService', () => {
 			);
 
 			expect(byLabel.get(mockId(8))?.id).toBe(mockId(1));
+		});
+	});
+
+	/**
+	 * The storefront's cached projection. The mock cache answers every `get` with the loader, so
+	 * these assert on the key it is asked for and on what the loader builds.
+	 */
+	describe('resolveLayoutByLabel', () => {
+		function candidate(overrides: Partial<ProductCategoryAttributeEntity>) {
+			return {
+				definition: {
+					...getProductCategoryAttributeEntityMock(),
+					...overrides,
+				} as ProductCategoryAttributeEntity,
+				depth: 0,
+			};
+		}
+
+		it('answers an empty set without resolving or caching', async () => {
+			const get = jest.spyOn(cacheProvider, 'get');
+
+			const layout = await service.resolveLayoutByLabel(
+				[],
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
+
+			expect(layout.size).toBe(0);
+			expect(get).not.toHaveBeenCalled();
+			expect(repository.findForCategories).not.toHaveBeenCalled();
+		});
+
+		it('keeps only the layout columns of the requested scope', async () => {
+			repository.findForCategories.mockResolvedValue([
+				candidate({
+					id: mockId(1),
+					attribute_label_id: mockId(8),
+					scope: ProductCategoryAttributeScopeEnum.PRODUCT,
+					sort_order: 20,
+					unit: MeasureUnitEnum.MILLILITRE,
+					suffix: null,
+				}),
+				candidate({
+					id: mockId(2),
+					attribute_label_id: mockId(9),
+					scope: ProductCategoryAttributeScopeEnum.VARIANT,
+				}),
+			]);
+
+			const layout = await service.resolveLayoutByLabel(
+				[mockId(5)],
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
+
+			expect([...layout.values()]).toEqual([
+				{
+					attribute_label_id: mockId(8),
+					scope: ProductCategoryAttributeScopeEnum.PRODUCT,
+					sort_order: 20,
+					unit: MeasureUnitEnum.MILLILITRE,
+					suffix: null,
+				},
+			]);
+		});
+
+		it('keys by the category set, whatever its order or repeats', async () => {
+			const get = jest.spyOn(cacheProvider, 'get');
+
+			await service.resolveLayoutByLabel(
+				[mockId(6), mockId(5), mockId(6)],
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
+			await service.resolveLayoutByLabel(
+				[mockId(5), mockId(6)],
+				ProductCategoryAttributeScopeEnum.VARIANT,
+			);
+
+			const [first, second] = get.mock.calls.map((call) => call[0]);
+
+			expect(first).toContain(':layout:');
+			expect(second).toBe(first);
+		});
+
+		it.each([
+			['delete', () => service.delete(mockId(1))],
+			['restore', () => service.restore(mockId(1))],
+		])('drops every cached layout on %s', async (_name, write) => {
+			const deleteByPattern = jest.spyOn(
+				cacheProvider,
+				'deleteByPattern',
+			);
+
+			await write();
+
+			expect(deleteByPattern).toHaveBeenCalledWith(
+				expect.stringMatching(/product_category_attribute:layout\*$/),
+			);
 		});
 	});
 

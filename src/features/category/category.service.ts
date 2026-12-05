@@ -9,6 +9,7 @@ import CategoryEntity, {
 	type CategoryType,
 	STATUS_TRANSITIONS,
 } from '@/features/category/category.entity';
+import { notifyCategoryMoved } from '@/features/category/category.hooks';
 import {
 	type CategoryQuery,
 	getCategoryRepository,
@@ -257,6 +258,10 @@ export class CategoryService {
 			for (const staleId of staleIds) {
 				await cleanEntityCache(CategoryEntity, staleId);
 			}
+
+			await notifyCategoryMoved({
+				ids: descendants.map((descendant) => descendant.id),
+			});
 		}
 
 		return updatedEntry;
