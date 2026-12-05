@@ -71,7 +71,7 @@ class ProductPublicController extends BaseController {
 		);
 		const productId = refCached.data as EntityId;
 
-		const cacheGetResults = await this.cache.get(
+		const cacheGetResults = await this.cache.getJson(
 			this.cache.buildKey(
 				ProductEntity.NAME,
 				productId,
@@ -81,10 +81,11 @@ class ProductPublicController extends BaseController {
 			() => this.productService.getPublicEntryById(productId, language),
 		);
 
+		// Spliced in as stored - see `CacheProvider.getJson`
 		res.locals.output.meta(cacheGetResults.isCached, 'isCached');
-		res.locals.output.data(cacheGetResults.data);
+		res.locals.output.json(cacheGetResults.json);
 
-		res.json(res.locals.output);
+		res.type('json').send(res.locals.output.serialize());
 	});
 
 	/**
@@ -123,7 +124,7 @@ class ProductPublicController extends BaseController {
 			data.filter.language = res.locals.language;
 		}
 
-		const cacheGetResults = await this.cache.get(
+		const cacheGetResults = await this.cache.getJson(
 			this.cache.buildKey(
 				ProductEntity.NAME,
 				'public-list',
@@ -151,9 +152,9 @@ class ProductPublicController extends BaseController {
 		);
 
 		res.locals.output.meta(cacheGetResults.isCached, 'isCached');
-		res.locals.output.data(cacheGetResults.data);
+		res.locals.output.json(cacheGetResults.json);
 
-		res.json(res.locals.output);
+		res.type('json').send(res.locals.output.serialize());
 	});
 }
 

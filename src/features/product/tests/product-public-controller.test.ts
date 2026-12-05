@@ -8,8 +8,10 @@ import { getProductEntityMock } from '@/features/product/product.mock';
 import productRoutes from '@/features/product/product.routes';
 import { productService } from '@/features/product/product.service';
 import productPublicRoutes from '@/features/product/product-public.routes';
+import { productStockService } from '@/features/product/product-stock.service';
 import { cacheProvider } from '@/providers/cache.provider';
 import { withDebugResponse } from '@/tests/jest-controller.setup';
+import { mockId } from '@/tests/mocks/uuid.mock';
 
 let app: Express;
 
@@ -142,6 +144,7 @@ describe(controller, () => {
 	 */
 	it('read caches the slug lookup for the public TTL only', async () => {
 		const cacheGet = jest.spyOn(cacheProvider, 'get');
+		const cacheGetJson = jest.spyOn(cacheProvider, 'getJson');
 
 		jest.spyOn(productService, 'resolvePublicRef').mockResolvedValue(
 			entity,
@@ -162,14 +165,14 @@ describe(controller, () => {
 			expect.any(Function),
 			Configuration.get('cache.publicTtl'),
 		);
-		expect(cacheGet).toHaveBeenCalledWith(
+		expect(cacheGetJson).toHaveBeenCalledWith(
 			cacheProvider.buildKey('product', entity.id, 'en', 'public-read'),
 			expect.any(Function),
 		);
 	});
 
 	it('find caches the listing per query, for the public TTL', async () => {
-		const cacheGet = jest.spyOn(cacheProvider, 'get');
+		const cacheGet = jest.spyOn(cacheProvider, 'getJson');
 
 		jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
 			[],
@@ -187,6 +190,88 @@ describe(controller, () => {
 		);
 		expect(firstKey).not.toBe(secondKey);
 		expect(firstTtl).toBe(Configuration.get('cache.publicTtl'));
+	});
+
+	/*
+	 * Both reads are the same for every caller, so a CDN or reverse proxy may hold them - see
+	 * `publicCacheControl`. The headers are the whole contract with that cache.
+	 */
+	describe('shared caching', () => {
+		const ttl = Configuration.get('cache.httpTtl');
+
+		const expectShareable = (response: request.Response): void => {
+			expect(response.headers['cache-control']).toBe(
+				`public, max-age=0, s-maxage=${ttl}, stale-while-revalidate=${ttl * 2}`,
+			);
+			expect(response.headers.vary).toContain('Accept-Language');
+			expect(response.headers.vary).toContain('X-Api-Key');
+		};
+
+		it('find and read are shareable', async () => {
+			jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
+				[publicEntry],
+				1,
+			]);
+			jest.spyOn(productService, 'resolvePublicRef').mockResolvedValue(
+				entity,
+			);
+			jest.spyOn(productService, 'getPublicEntryById').mockResolvedValue(
+				publicEntry,
+			);
+
+			const listing = await request(app).get(basePath);
+			const page = await request(app).get(`${basePath}/pizza-margherita`);
+
+			withDebugResponse(() => expectShareable(listing), listing);
+			withDebugResponse(() => expectShareable(page), page);
+		});
+
+		it('answers 304 to a revalidation with the current ETag', async () => {
+			jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
+				[publicEntry],
+				1,
+			]);
+
+			const first = await request(app).get(basePath);
+			const second = await request(app)
+				.get(basePath)
+				.set('If-None-Match', first.headers.etag);
+
+			withDebugResponse(() => {
+				expect(first.headers.etag).toBeDefined();
+				expect(second.status).toBe(304);
+			}, second);
+		});
+
+		it('an error behind a shareable route is never stored', async () => {
+			jest.spyOn(productService, 'resolvePublicRef').mockRejectedValue(
+				new NotFoundError('product.error.not_found'),
+			);
+
+			const response = await request(app).get(
+				`${basePath}/pizza-margherita`,
+			);
+
+			withDebugResponse(() => {
+				expect(response.status).toBe(404);
+				expect(response.headers['cache-control']).toBe('no-store');
+			}, response);
+		});
+
+		it('the stock level is not shareable', async () => {
+			jest.spyOn(productStockService, 'getPublicStock').mockResolvedValue(
+				[],
+			);
+
+			const response = await request(app).get(
+				`${basePath}/${mockId(1)}/stock`,
+			);
+
+			withDebugResponse(() => {
+				expect(response.status).toBe(200);
+				expect(response.headers['cache-control']).toBeUndefined();
+			}, response);
+		});
 	});
 
 	it('does not share a prefix with the authorized routes', () => {

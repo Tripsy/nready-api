@@ -154,6 +154,17 @@ function loadSettings() {
 				cacheTtl,
 				readSeconds(process.env.CACHE_PUBLIC_TTL, 30),
 			),
+			/*
+			 * How long a shared cache (CDN, reverse proxy) may serve an anonymous catalog
+			 * response without asking - `s-maxage` of `publicCacheControl`, which also allows
+			 * twice as long stale while it revalidates. It stacks on `publicTtl`: a response
+			 * can be built from a server cache entry that is already that old. Capped by `ttl`,
+			 * so `CACHE_TTL=0` drops the header too.
+			 */
+			httpTtl: Math.min(
+				cacheTtl,
+				readSeconds(process.env.CACHE_HTTP_TTL, 30),
+			),
 		},
 		/*
 		 * Each `level*` array is the set of levels one destination accepts; an empty array

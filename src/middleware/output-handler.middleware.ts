@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { z } from 'zod';
 import { messageSource } from '@/config/message.setup';
@@ -29,6 +30,12 @@ interface OutputWrapperInterface {
 	};
 }
 
+/**
+ * Stands in for `data` while the envelope is stringified, then is swapped for the JSON text set
+ * through `OutputWrapper.json()`. Random per process, so no payload can contain it by accident.
+ */
+const RAW_DATA_PLACEHOLDER = `__raw_data_${randomUUID()}__`;
+
 export const outputHandler = (
 	req: Request,
 	res: Response,
@@ -42,6 +49,8 @@ export const outputHandler = (
 export class OutputWrapper {
 	private readonly result: OutputWrapperInterface;
 	private res: Response;
+	/** `data` as JSON text, set by `json()` - the envelope splices it in instead of serializing it. */
+	private rawData: string | null = null;
 
 	constructor(req: Request, res: Response) {
 		this.result = {
@@ -97,6 +106,8 @@ export class OutputWrapper {
 	}
 
 	data(value: unknown, key?: string): this {
+		this.rawData = null;
+
 		if (key) {
 			(this.result.data as OutputData)[key] = value;
 		} else {
@@ -104,6 +115,41 @@ export class OutputWrapper {
 		}
 
 		return this;
+	}
+
+	/**
+	 * Sets the whole of `data` from JSON text that is already serialized - a cached payload from
+	 * `CacheProvider.getJson()` - so it is neither parsed nor stringified again. Answer with
+	 * `res.type('json').send(res.locals.output.serialize())`; `res.json(output)` still works, but
+	 * parses the text back and gives up the saving.
+	 */
+	json(text: string): this {
+		this.rawData = text;
+		this.result.data = {};
+
+		return this;
+	}
+
+	/**
+	 * The envelope as JSON text, with `json()`'s text spliced in as `data` verbatim. Without it,
+	 * the same text `res.json(output)` would send.
+	 */
+	serialize(): string {
+		const envelope = this.raw();
+
+		if (this.rawData === null) {
+			return JSON.stringify(envelope);
+		}
+
+		const rawData = this.rawData;
+
+		envelope.data = RAW_DATA_PLACEHOLDER as unknown as OutputData;
+
+		// A replacer function, so a `$` in the payload is never read as a replacement pattern
+		return JSON.stringify(envelope).replace(
+			`"${RAW_DATA_PLACEHOLDER}"`,
+			() => rawData,
+		);
 	}
 
 	meta(value: unknown, key?: string): this {
@@ -213,6 +259,12 @@ export class OutputWrapper {
 	 * JavaScript will then serialize the returned value from the toJSON() method.
 	 */
 	toJSON(): OutputWrapperInterface {
-		return this.raw();
+		const envelope = this.raw();
+
+		if (this.rawData !== null) {
+			envelope.data = JSON.parse(this.rawData);
+		}
+
+		return envelope;
 	}
 }
