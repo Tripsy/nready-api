@@ -16,6 +16,9 @@ x-env: &env
   APP_ENV: production
   NODE_ENV: production
   APP_PORT: "3000"
+  # libuv's pool (4 by default) is shared by bcrypt and zlib, so under load logins and gzip queue
+  # behind each other. Read once at process start - it has to be in the environment, not set in code
+  UV_THREADPOOL_SIZE: "8"
 
 x-app: &app
   image: ${NREADY_API_IMAGE:-nready-api:latest}
@@ -45,6 +48,8 @@ services:
       # A single host port binds one replica only. To run several, put a reverse proxy in front
       # and drop this mapping, or publish a range ("3000-3003:3000") sized to API_REPLICAS
       - "${API_PUBLISH_PORT:-3000}:3000"
+    # Each replica opens its own DB_POOL_SIZE connections, as does the scheduler: keep
+    # (API_REPLICAS + 1) x DB_POOL_SIZE under Postgres max_connections
     deploy:
       replicas: ${API_REPLICAS:-1}
     depends_on:
