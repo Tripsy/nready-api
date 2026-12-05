@@ -54,7 +54,8 @@ const amountParam = {
 
 const vatRateParam = {
 	type: 'number' as const,
-	condition: 'positive, max 2 decimals',
+	condition:
+		'0 or positive, max 2 decimals; stored as 0 for insurance and taxes, and as the parent entry rate for a refund',
 };
 
 const currencyParam = {

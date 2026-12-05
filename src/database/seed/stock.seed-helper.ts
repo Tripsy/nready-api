@@ -79,7 +79,7 @@ export async function loadSiteStock(
 		             AND movement.movement_type = 'sale'
 		     )`
 						: ''
-}
+				}
 		 GROUP BY shipping.pickup_warehouse_id, line.variant_id`,
 	);
 

@@ -296,7 +296,8 @@ works against an empty database. It is also the production entry point.
 > CREATE SCHEMA IF NOT EXISTS logs;
 > ```
 
-Then the reference data, the first administrator and, optionally, the demo data:
+Then the reference data, the first administrator and, optionally, the demo data (which seeds no
+administrator of its own):
 
 ```
 $ pnpx tsx src/features/template/database/template.seed.ts

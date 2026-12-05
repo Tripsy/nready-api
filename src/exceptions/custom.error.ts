@@ -8,6 +8,8 @@ export type HttpStatusCode =
 	| 404 // Not Found
 	| 406 // Not Acceptable
 	| 409 // Conflict
+	| 413 // Content Too Large - an upload over the configured size limit
+	| 415 // Unsupported Media Type - an upload whose bytes are not an accepted image format
 	| 422 // Unprocessable Content
 	| 425 // Indicates that the server is unwilling to risk processing a request that might be replayed.
 	| 429 // Too Many Requests

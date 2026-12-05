@@ -22,6 +22,7 @@ import ReviewEntity, {
 	ReviewStatusEnum,
 } from '@/features/review/review.entity';
 import { ReviewService } from '@/features/review/review.service';
+import { loadAdminId } from '@/features/user/database/user.seed';
 import UserEntity from '@/features/user/user.entity';
 import type { EntityId } from '@/shared/types/entity-id.type';
 
@@ -146,6 +147,7 @@ export const reviewSeed: SeedDefinition = {
 			TARGET_PRODUCTS,
 		);
 		const userIds = await loadIds(manager, UserEntity);
+		const moderatorId = (await loadAdminId(manager)) ?? userIds[0];
 
 		if (productIds.length === 0 || userIds.length === 0) {
 			return {
@@ -214,9 +216,9 @@ export const reviewSeed: SeedDefinition = {
 					productId,
 					userId,
 					variantsByProduct.get(productId) ?? [],
-					// The first seeded account stands in as the moderator, so the trail
-					// names somebody other than the author of the review.
-					userIds[0],
+					// An administrator moderates, or the first account when none exists yet,
+					// so the trail names somebody other than the author of the review.
+					moderatorId,
 					purchases.get(key),
 					random,
 				);
@@ -249,7 +251,7 @@ export const reviewSeed: SeedDefinition = {
 				purchase.product_id,
 				purchase.user_id,
 				[],
-				userIds[0],
+				moderatorId,
 				purchase,
 				random,
 			);

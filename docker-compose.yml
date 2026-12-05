@@ -24,6 +24,10 @@ services:
         # which silently drops entire test files while still reporting a pass. 4g clears
         # the measured peak with room to spare.
         mem_limit: 4g
+        # PID 1 is otherwise a bare `node` that never reaps its children, so every dev
+        # server that exits lingers as a zombie - and a zombie still matches a process-list
+        # probe like the one `dev-stack.sh` runs. tini reaps them and forwards signals.
+        init: true
         tty: true
         networks:
             - development

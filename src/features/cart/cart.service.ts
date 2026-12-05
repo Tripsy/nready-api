@@ -1422,8 +1422,11 @@ export class CartService {
 			// The shopper's name for the dashboard listing - the id alone names nobody to a reader
 			.join('cart.user', 'user', 'LEFT')
 			.addSelect(['user.id', 'user.name'])
-			.filterBy('user_id', data.filter.user_id)
-			.filterBy('currency', data.filter.currency)
+			.filterByRange(
+				'created_at',
+				data.filter.create_at_start,
+				data.filter.create_at_end,
+			)
 			.orderBy(data.order_by, data.direction)
 			.pagination(data.page, data.limit);
 

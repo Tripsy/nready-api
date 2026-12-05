@@ -1,8 +1,15 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, jest } from '@jest/globals';
+import { Configuration, type SettingsKey } from '@/config/settings.config';
+import { BadRequestError } from '@/exceptions';
 import ImageEntity, {
+	ImageMimeEnum,
 	ImageSectionEnum,
 	type ImageStatus,
 	ImageStatusEnum,
+	ImageStorageEnum,
 	ImageTypeEnum,
 } from '@/features/image/image.entity';
 import {
@@ -14,6 +21,7 @@ import type { ImageQuery } from '@/features/image/image.repository';
 import { ImageService } from '@/features/image/image.service';
 import type { ImageValidator } from '@/features/image/image.validator';
 import { ImageContentRepository } from '@/features/image/image-content.repository';
+import { StorageDriverEnum } from '@/shared/types/storage.type';
 import {
 	createMockRepository,
 	setupTransactionMock,
@@ -211,6 +219,225 @@ describe('ImageService', () => {
 
 			expect(primary.size).toBe(0);
 			expect(mockImage.query.all).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('file storage (local)', () => {
+		// A 1x1 PNG
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64',
+		);
+		const entityId = mockId(7);
+
+		let root: string;
+
+		beforeAll(async () => {
+			root = await mkdtemp(path.join(os.tmpdir(), 'image-storage-'));
+		});
+
+		afterAll(async () => {
+			await rm(root, { recursive: true, force: true });
+		});
+
+		beforeEach(() => {
+			// One spy for both keys; the local backend reads its root once, when first built.
+			const originalGet = Configuration.get;
+
+			jest.spyOn(Configuration, 'get').mockImplementation(((
+				key: SettingsKey,
+			) => {
+				if (key === 'storage.local.root') {
+					return root;
+				}
+
+				if (key === 'storage.driver') {
+					return StorageDriverEnum.LOCAL;
+				}
+
+				return originalGet(key);
+			}) as typeof Configuration.get);
+		});
+
+		const store = () =>
+			serviceImage.storeUpload({
+				section: ImageSectionEnum.PRODUCT,
+				entity_id: entityId,
+				buffer: png,
+			});
+
+		it('storeUpload - files a PNG under its entity with properties read from the bytes', async () => {
+			const result = await store();
+
+			expect(result.storage).toBe(ImageStorageEnum.LOCAL);
+			expect(result.path).toMatch(
+				new RegExp(`^product/${entityId}/[0-9a-f-]{36}\\.png$`),
+			);
+			expect(result.properties).toEqual({
+				width: 1,
+				height: 1,
+				size: png.length,
+				mime: ImageMimeEnum.PNG,
+			});
+			await expect(
+				readFile(path.join(root, result.path)),
+			).resolves.toEqual(png);
+		});
+
+		it.each([
+			[
+				'an SVG',
+				'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><script>alert(1)</script></svg>',
+			],
+			['plain text', 'not an image'],
+		])('storeUpload - refuses %s with 415', async (_label, content) => {
+			await expect(
+				serviceImage.storeUpload({
+					section: ImageSectionEnum.PRODUCT,
+					entity_id: entityId,
+					buffer: Buffer.from(content),
+				}),
+			).rejects.toMatchObject({ statusCode: 415 });
+		});
+
+		it('isEntityUploadPath - holds a path to its section and entity on the configured backend', () => {
+			const check = (
+				section:
+					| typeof ImageSectionEnum.PRODUCT
+					| typeof ImageSectionEnum.ARTICLE,
+				storage:
+					| typeof ImageStorageEnum.LOCAL
+					| typeof ImageStorageEnum.S3,
+				stored: string,
+			) =>
+				serviceImage.isEntityUploadPath(
+					section,
+					entityId,
+					storage,
+					stored,
+				);
+
+			expect(
+				check(
+					ImageSectionEnum.PRODUCT,
+					ImageStorageEnum.LOCAL,
+					`product/${entityId}/x.png`,
+				),
+			).toBe(true);
+			expect(
+				check(
+					ImageSectionEnum.ARTICLE,
+					ImageStorageEnum.LOCAL,
+					`product/${entityId}/x.png`,
+				),
+			).toBe(false);
+			expect(
+				check(
+					ImageSectionEnum.PRODUCT,
+					ImageStorageEnum.LOCAL,
+					`product/${mockId(8)}/x.png`,
+				),
+			).toBe(false);
+			expect(
+				check(
+					ImageSectionEnum.PRODUCT,
+					ImageStorageEnum.S3,
+					`product/${entityId}/x.png`,
+				),
+			).toBe(false);
+		});
+
+		it('discardUpload - removes an unused upload', async () => {
+			const { path: stored } = await store();
+
+			jest.spyOn(serviceImage, 'isPathInUse').mockResolvedValue(false);
+
+			await serviceImage.discardUpload(stored);
+
+			await expect(stat(path.join(root, stored))).rejects.toMatchObject({
+				code: 'ENOENT',
+			});
+		});
+
+		it('discardUpload - refuses a file a row still points at', async () => {
+			const { path: stored } = await store();
+
+			jest.spyOn(serviceImage, 'isPathInUse').mockResolvedValue(true);
+
+			await expect(
+				serviceImage.discardUpload(stored),
+			).rejects.toMatchObject({ statusCode: 409 });
+			await expect(stat(path.join(root, stored))).resolves.toBeTruthy();
+		});
+
+		it('resolveUploadOwner - reads the entity an upload was filed under', () => {
+			expect(
+				serviceImage.resolveUploadOwner(
+					ImageSectionEnum.PRODUCT,
+					`product/${entityId}/x.png`,
+				),
+			).toEqual({ entity_id: entityId });
+		});
+
+		it.each([
+			['another section', `article/${mockId(7)}/x.png`],
+			['a nested path', `product/${mockId(7)}/sub/x.png`],
+			['a traversal', `product/${mockId(7)}/../../x.png`],
+		])('resolveUploadOwner - refuses %s', (_label, stored) => {
+			expect(() =>
+				serviceImage.resolveUploadOwner(
+					ImageSectionEnum.PRODUCT,
+					stored,
+				),
+			).toThrow(BadRequestError);
+		});
+
+		it('removeFiles - keeps a file another row still references, removes the rest', async () => {
+			const kept = await store();
+			const removed = await store();
+
+			jest.spyOn(serviceImage, 'isPathInUse').mockImplementation(
+				async (_storage, stored) => stored === kept.path,
+			);
+
+			await serviceImage.removeFiles([
+				{ ...getImageEntityMock(), ...kept },
+				{ ...getImageEntityMock(), ...removed },
+			]);
+
+			await expect(
+				stat(path.join(root, kept.path)),
+			).resolves.toBeTruthy();
+			await expect(
+				stat(path.join(root, removed.path)),
+			).rejects.toMatchObject({ code: 'ENOENT' });
+		});
+
+		it('removeFiles - does not throw when storage fails', async () => {
+			jest.spyOn(serviceImage, 'isPathInUse').mockRejectedValue(
+				new Error('database down'),
+			);
+
+			await expect(
+				serviceImage.removeFiles([getImageEntityMock()]),
+			).resolves.toBeUndefined();
+		});
+
+		it('delete - removes the file of the deleted row', async () => {
+			const stored = await store();
+
+			mockImage.query.firstOrFail.mockResolvedValue({
+				...getImageEntityMock(),
+				...stored,
+			});
+			mockImage.query.delete.mockResolvedValue(1);
+			jest.spyOn(serviceImage, 'isPathInUse').mockResolvedValue(false);
+
+			await serviceImage.delete(mockId(1));
+
+			await expect(
+				stat(path.join(root, stored.path)),
+			).rejects.toMatchObject({ code: 'ENOENT' });
 		});
 	});
 });

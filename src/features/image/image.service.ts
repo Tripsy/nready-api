@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import type { DeepPartial } from 'typeorm';
 import dataSource from '@/config/data-source.config';
-import { BadRequestError, NotFoundError } from '@/exceptions';
+import { lang } from '@/config/message.setup';
+import { BadRequestError, CustomError, NotFoundError } from '@/exceptions';
 import ImageEntity, {
+	type ImagePropertiesType,
 	type ImageSection,
 	type ImageStatus,
 	ImageStatusEnum,
+	type ImageStorage,
 	type ImageType,
 	ImageTypeEnum,
 	STATUS_TRANSITIONS,
@@ -12,6 +16,14 @@ import ImageEntity, {
 import { getImageRepository } from '@/features/image/image.repository';
 import type { ImageValidator } from '@/features/image/image.validator';
 import ImageContentRepository from '@/features/image/image-content.repository';
+import { readImageFormat } from '@/features/image/image-format.helper';
+import { getErrorMessage } from '@/helpers/system.helper';
+import { getSystemLogger } from '@/providers/logger.provider';
+import {
+	getConfiguredStorageDriver,
+	getDefaultStorageService,
+	getStorageService,
+} from '@/providers/storage/storage-service.factory';
 import {
 	assertValidStatusTransition,
 	cleanEntityCache,
@@ -20,6 +32,7 @@ import {
 import type { TargetImage } from '@/shared/registries/target-image.registry';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';
+import type { StorageReadTarget } from '@/shared/types/storage.type';
 
 export class ImageService {
 	constructor(private repository: ReturnType<typeof getImageRepository>) {}
@@ -269,8 +282,167 @@ export class ImageService {
 		return galleries;
 	}
 
-	public async delete(id: EntityId) {
+	/**
+	 * Hard-deletes the row, then removes its file once nothing else points at it. The file goes
+	 * after the row: the other way round, a failed delete would leave a row with no file.
+	 */
+	public async delete(id: EntityId): Promise<void> {
+		const entry = await this.findById(id);
+
 		await this.repository.createQuery().filterById(id).delete(false);
+
+		await this.removeFiles([entry]);
+	}
+
+	/**
+	 * Whether a stored file belongs to the row being registered: an upload made just now for
+	 * this section and entity (`<section>/<entity_id>/<uuid>.<ext>`) on the configured backend.
+	 * `path` is client input, so it is held to that prefix - otherwise a row could be pointed at
+	 * any other stored object, such as another entity's image.
+	 */
+	public isEntityUploadPath(
+		section: ImageSection,
+		entity_id: EntityId,
+		storage: ImageStorage,
+		path: string,
+	): boolean {
+		if (storage !== getConfiguredStorageDriver()) {
+			return false;
+		}
+
+		const key = getStorageService(storage).keyOf(path);
+
+		return key?.startsWith(`${section}/${entity_id}/`) ?? false;
+	}
+
+	/**
+	 * Stores an uploaded file under `<section>/<entity_id>/<uuid>.<ext>` on the configured
+	 * backend and answers with what an image row needs (`storage`, `path`, `properties`) - the
+	 * shape `create` takes back.
+	 *
+	 * The format is read from the bytes, not from the client's declared type or the file name:
+	 * `imageSize` parses the header of each format it knows, so a file that does not parse as
+	 * one of the accepted formats is refused. SVG is not among them - it is a document that can
+	 * carry script, and nothing in the app needs vector uploads.
+	 */
+	public async storeUpload(data: {
+		section: ImageSection;
+		entity_id: EntityId;
+		buffer: Buffer;
+	}): Promise<{
+		storage: ImageStorage;
+		path: string;
+		properties: ImagePropertiesType;
+	}> {
+		const format = readImageFormat(data.buffer);
+
+		if (!format) {
+			throw new CustomError(415, lang('image.error.unsupported_file'));
+		}
+
+		const storage = getDefaultStorageService();
+		const key = `${data.section}/${data.entity_id}/${randomUUID()}.${format.extension}`;
+		const path = await storage.put(key, data.buffer, format.mime);
+
+		return {
+			storage: storage.driver,
+			path,
+			properties: {
+				width: format.width,
+				height: format.height,
+				size: data.buffer.length,
+				mime: format.mime,
+			},
+		};
+	}
+
+	/**
+	 * Reads which entity a client-supplied upload path was filed under, for the caller to
+	 * authorize the discard on. Only `<section>/<entity_id>/<file>` on the configured backend
+	 * counts - an upload made just now went there.
+	 */
+	public resolveUploadOwner(
+		section: ImageSection,
+		path: string,
+	): { entity_id: EntityId } {
+		const key = getDefaultStorageService().keyOf(path);
+		const segments = key?.split('/') ?? [];
+		const [keySection, entity_id, fileName] = segments;
+
+		if (
+			segments.length !== 3 ||
+			keySection !== section ||
+			!entity_id ||
+			!fileName
+		) {
+			throw new BadRequestError(lang('image.error.invalid_path'));
+		}
+
+		return { entity_id };
+	}
+
+	/**
+	 * Removes an upload that was never registered - the image row it was made for failed to
+	 * save. Refused while any row points at the file, so a path read off someone else's image
+	 * cannot be used to delete it; upload keys end in a random UUID, so an unregistered one is
+	 * known only to whoever made it.
+	 */
+	public async discardUpload(path: string): Promise<void> {
+		const storage = getDefaultStorageService();
+
+		if (await this.isPathInUse(storage.driver, path)) {
+			throw new CustomError(409, lang('image.error.path_in_use'));
+		}
+
+		await storage.delete(path);
+	}
+
+	/** Where a row's file is read from: a local stream or a presigned S3 URL. */
+	public openFile(
+		entry: Pick<ImageEntity, 'storage' | 'path'>,
+	): Promise<StorageReadTarget> {
+		return getStorageService(entry.storage).read(entry.path);
+	}
+
+	/** Whether any row still points at a stored file. Only a file no row needs may be removed. */
+	public async isPathInUse(
+		storage: ImageStorage,
+		path: string,
+	): Promise<boolean> {
+		const count = await this.repository
+			.createQuery()
+			.filterBy('image.storage', storage)
+			.filterBy('image.path', path)
+			.count();
+
+		return count > 0;
+	}
+
+	/**
+	 * Removes the files of rows already deleted. Run after the delete: before it, a failure
+	 * would leave rows pointing at nothing.
+	 *
+	 * Best effort - the rows are gone and the request has succeeded, so a storage failure is
+	 * logged rather than thrown; the file is left orphaned, which costs space, not correctness.
+	 * A path another row still references is kept.
+	 */
+	public async removeFiles(
+		entries: readonly Pick<ImageEntity, 'id' | 'storage' | 'path'>[],
+	): Promise<void> {
+		for (const entry of entries) {
+			try {
+				if (await this.isPathInUse(entry.storage, entry.path)) {
+					continue;
+				}
+
+				await getStorageService(entry.storage).delete(entry.path);
+			} catch (error) {
+				getSystemLogger().warn(
+					{ err: error, storage: entry.storage, path: entry.path },
+					`Image file of removed row #${entry.id} could not be deleted: ${getErrorMessage(error)}`,
+				);
+			}
+		}
 	}
 
 	/**
@@ -285,14 +457,24 @@ export class ImageService {
 	 * and a lingering row would keep answering `getPrimaryByTargets` for an id a later row may
 	 * reuse.
 	 *
-	 * Clears the rows only. The stored file behind `path` stays on disk or in S3, exactly as the
-	 * dashboard `delete` above leaves it - reaping storage is a separate job neither of them does.
+	 * The files behind the rows are removed after the delete, as `delete` does for one row.
 	 */
 	public async deleteByTargets(
 		section: ImageSection,
 		entityIds: EntityId[],
 	): Promise<void> {
 		if (entityIds.length === 0) {
+			return;
+		}
+
+		const entries = await this.repository
+			.createQuery()
+			.select(['image.id', 'image.storage', 'image.path'])
+			.filterBy('image.section', section)
+			.filterBy('image.entity_id', entityIds, 'IN')
+			.all();
+
+		if (entries.length === 0) {
 			return;
 		}
 
@@ -312,6 +494,8 @@ export class ImageService {
 				throw error;
 			}
 		}
+
+		await this.removeFiles(entries);
 	}
 
 	public findById(id: EntityId): Promise<ImageEntity> {

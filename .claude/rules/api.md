@@ -24,7 +24,7 @@ paths:
 
 `res.locals.output` is an `OutputWrapper` (`src/middleware/output-handler.middleware.ts`) - read its methods there. Two behaviors are not obvious from the signatures: `raw()`/`toJSON()` are called implicitly by `res.json(res.locals.output)`, and they auto-set `success: true` for 2xx status codes and strip empty `errors`/`data`/`meta`.
 
-**Messages are English-only.** `lang()` resolves against `en.json` and nothing else - the client receives finished English text, not a key. The frontend displays it verbatim (falling back to its own generic copy where it prefers to). Never build a response message by concatenating strings or reading `res.locals.language`.
+**Messages are English-only; the key travels with them.** `lang()` resolves against `en.json` and nothing else - `message` is finished English text. Each resolution is recorded in the request context, and `OutputWrapper.message()` looks the text up there to add `message_key` (plus `message_vars` for its `{{slots}}`) - so the frontend can show its own translation (an `api.*` locale namespace) and fall back to the English. This works only for text that came straight from `lang()`: never build a response message by concatenating strings, post-editing `lang()` output, or reading `res.locals.language`, or the key is lost. A new `success`/`error` key needs its `api.*` entry in the UI locales.
 
 **The echoed `request` block is debug-only.** `raw()` drops `request` entirely unless `app.debug` is on, because `request.headers` carries the `Authorization` bearer token and the cookie jar. Never re-add an unconditional echo of request data, and don't rely on `request` being present in a response.
 

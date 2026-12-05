@@ -80,10 +80,17 @@ targets() {
 container_state() { docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null || echo absent; }
 container_running() { [ "$(container_state "$1")" = running ]; }
 
+# Zombies are skipped: PID 1 in the containers is a bare `node` that never reaps its children,
+# so a crashed dev server lingers as `[next-server ...] <defunct>` and `pgrep` would read it as
+# alive - `start` and `restart` then skip the launch and wait on a server that is not there.
+# The pattern travels in the environment, never on a command line, so the probe cannot match
+# its own `sh` / `awk` process.
 dev_running() {
     local target=$1
     container_running "$(container_of "$target")" || return 1
-    docker exec "$(container_of "$target")" pgrep -f "$(proc_of "$target")" >/dev/null 2>&1
+    docker exec -e DEV_PROC="$(proc_of "$target")" "$(container_of "$target")" sh -c \
+        'ps -eo stat=,args= | awk '\''$1 !~ /^Z/ && $0 ~ ENVIRON["DEV_PROC"] { found = 1 } END { exit !found }'\''' \
+        >/dev/null 2>&1
 }
 
 # "Responding at all" is the signal, not "returned 200" - the UI root answers with a redirect

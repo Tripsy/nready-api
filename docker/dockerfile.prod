@@ -40,6 +40,10 @@ COPY package.json ./
 # The process runs from `dist/` (see the `start` script and SRC_PATH in system.helper.ts), so the
 # daily log files land in dist/logs - created up front because the app runs unprivileged
 RUN mkdir -p /app/dist/logs && chown -R node:node /app/dist/logs
+# Image uploads when IMAGE_STORAGE=local (IMAGE_SAVE_PATH resolves from dist/). Anything written
+# here lives in the container layer and is gone on the next deploy: mount a volume over it.
+# With IMAGE_STORAGE=s3 the directory stays empty.
+RUN mkdir -p /app/dist/storage/uploads && chown -R node:node /app/dist/storage
 
 USER node
 WORKDIR /app/dist

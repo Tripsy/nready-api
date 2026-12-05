@@ -113,7 +113,8 @@ export const cartInputPayloads = {
 		order_by: OrderByEnum.UPDATED_AT,
 		direction: OrderDirectionEnum.DESC,
 		filter: {
-			user_id: mockId(7),
+			create_at_start: '2026-01-01',
+			create_at_end: '2026-01-31',
 		},
 	},
 };

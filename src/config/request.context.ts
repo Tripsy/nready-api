@@ -18,6 +18,18 @@ export type RequestContext = {
 	request_id: string;
 	source: RequestContextSource;
 	language: string;
+	/**
+	 * Every message `lang()` resolved during this request, keyed by its English text. Only an
+	 * HTTP request carries one (cron / seed contexts have no response to shape); see
+	 * `messageSource()` in `message.setup.ts`.
+	 */
+	messages?: Map<string, MessageSource>;
+};
+
+/** The key (and `{{var}}` values) a resolved English message was built from. */
+export type MessageSource = {
+	key: string;
+	vars?: Record<string, string>;
 };
 
 export const requestContext = new AsyncLocalStorage<RequestContext>();

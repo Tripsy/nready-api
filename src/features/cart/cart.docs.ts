@@ -84,14 +84,16 @@ export const docs: Record<keyof typeof cartController, ApiInputDocumentation> =
 						required: false,
 						condition: `one of ${Object.values(OrderDirectionEnum).join(', ')}`,
 					},
-					'filter[user_id]': {
+					'filter[create_at_start]': {
 						type: 'string',
 						required: false,
+						condition:
+							'created at or after; not after create_at_end',
 					},
-					'filter[currency]': {
+					'filter[create_at_end]': {
 						type: 'string',
 						required: false,
-						condition: 'three-letter code',
+						condition: 'created at or before',
 					},
 				},
 			},

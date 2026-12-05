@@ -35,6 +35,31 @@ const IMAGE_SECTIONS: readonly string[] = Object.values(ImageSectionEnum);
 export const isImageSection = (section: string): section is ImageSection =>
 	IMAGE_SECTIONS.includes(section);
 
+/**
+ * Sections whose active images anyone may read - what the storefront shows to visitors. The UI
+ * serves them through CloudFront when one is configured, and `GET /images/:id/file` hands them
+ * out without a permission check; every other section stays behind `image.read`.
+ *
+ * The production bucket policy grants CloudFront read access to these prefixes and no other, so
+ * a section added here also needs its prefix added there.
+ */
+export const PUBLIC_IMAGE_SECTIONS: readonly ImageSection[] = [
+	ImageSectionEnum.PRODUCT,
+	ImageSectionEnum.PRODUCT_VARIANT,
+	ImageSectionEnum.ARTICLE,
+];
+
+/**
+ * The permission entity a section's files are authorized on. An image is part of the row it
+ * belongs to, so storing or discarding one is an edit of that row (`product.update`); a variant's
+ * gallery is edited under its product's permission, there being no `product_variant` permission.
+ */
+export function sectionPermissionEntity(section: ImageSection): string {
+	return section === ImageSectionEnum.PRODUCT_VARIANT
+		? ImageSectionEnum.PRODUCT
+		: section;
+}
+
 export const ImageTypeEnum = {
 	LOGO: 'logo',
 	GALLERY: 'gallery',

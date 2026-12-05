@@ -1,8 +1,9 @@
 import * as fs from 'node:fs';
 import path from 'node:path';
+import { type MessageSource, requestContext } from '@/config/request.context';
 import { Configuration } from '@/config/settings.config';
 import { getObjectValue, type ObjectValue } from '@/helpers/objects.helper';
-import { replaceVars } from '@/helpers/string.helper';
+import { replaceVars, toKebabCase } from '@/helpers/string.helper';
 import {
 	buildSrcPath,
 	getErrorMessage,
@@ -138,6 +139,22 @@ function lookup(key: string): MessageLookup {
 }
 
 /**
+ * The message namespace of an entity. Namespaces are feature folders (`cash-flow`) while
+ * entities are named after their table (`cash_flow`), and a feature's main table is its
+ * folder name with underscores for hyphens — so the conversion is all it takes.
+ *
+ * A secondary table kept in another feature's folder (`brand_content` in `brand`) maps to a
+ * namespace that does not exist and still falls back. Pointing it at the parent's keys
+ * instead would read wrong: `brand.history.created` says "Brand #12" for a content row's id.
+ */
+export function entityNamespace(entityName: string): string {
+	return toKebabCase(entityName, {
+		preserveCase: false,
+		preserveUnderscores: false,
+	});
+}
+
+/**
  * Whether a key resolves to a message. Used by `cli/check-message-keys.ts` to fail the
  * build on a dangling key; unlike `lang()` it has no test-environment short-circuit, so
  * the check behaves the same in every environment.
@@ -184,7 +201,46 @@ export const lang = (
 		return key;
 	}
 
-	const value = result.value;
+	const text = replaceVars(result.value, replacements);
 
-	return replaceVars(value, replacements);
+	rememberMessageSource(text, key, replacements);
+
+	return text;
 };
+
+/**
+ * Records which key produced `text` in the current request, so `OutputWrapper` can send
+ * `message_key` / `message_vars` next to the English `message` and the frontend can show
+ * its own translation.
+ *
+ * Done here rather than by passing keys through the ~250 places that build a message
+ * (`output.message(lang(...))`, `new XError(lang(...))`): those keep handing around plain
+ * strings, and the key is recovered from the text at the one point that shapes the response.
+ * Two keys resolving to the same text within one request is the only ambiguity, and their
+ * English is then identical anyway - the later one wins.
+ *
+ * Outside an HTTP request (cron, seed, startup) there is no map, so nothing is kept.
+ */
+function rememberMessageSource(
+	text: string,
+	key: string,
+	replacements: Record<string, string>,
+): void {
+	const messages = requestContext.getStore()?.messages;
+
+	if (!messages) {
+		return;
+	}
+
+	messages.set(
+		text,
+		Object.keys(replacements).length > 0
+			? { key, vars: replacements }
+			: { key },
+	);
+}
+
+/** The key a message resolved by `lang()` in the current request came from, if any. */
+export function messageSource(text: string): MessageSource | undefined {
+	return requestContext.getStore()?.messages?.get(text);
+}

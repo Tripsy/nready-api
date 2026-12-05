@@ -29,7 +29,7 @@ All HTTP-facing errors extend `CustomError` (`src/exceptions/custom.error.ts`), 
 | `NotAllowedError` | 403 | Authenticated but forbidden (permission denied, `notAuth()` violation) |
 | `NotFoundError` | 404 | Entity/resource doesn't exist (or is soft-deleted and shouldn't be visible) |
 | `UnprocessableContentError` | 422 | Schema validation failed (thrown internally by `BaseController.validate()`) |
-| `new CustomError(statusCode, message)` | any | One-off codes not covered above - e.g. `409` (conflict, duplicate email), `425` (rate-limited recovery attempts), `406` (token verification failure) |
+| `new CustomError(statusCode, message)` | any | One-off codes not covered above - e.g. `409` (conflict, duplicate email), `425` (rate-limited recovery attempts), `406` (token verification failure), `413` / `415` (an image upload too large / not an accepted format) |
 
 - Every subclass constructor takes an optional `message?: string` and falls back to a `lang('shared.error.*')` translation - always pass a feature-specific translated message (`lang('account.error.not_found')`) when you have one; only rely on the generic default when there's no more specific message to give.
 - `UnauthorizedError` and `NotAllowedError` only reveal their real message when `Configuration.get('app.debug')` is on; otherwise they fall back to the generic translation regardless of what was passed in. Don't rely on a custom message reaching the client for these two in production.

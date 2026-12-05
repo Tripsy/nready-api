@@ -16,6 +16,7 @@ export function requestContextMiddleware(
 			request_id: res.locals.request_id,
 			source: RequestContextSourceEnum.API,
 			language: res.locals.language,
+			messages: new Map(),
 		},
 		() => next(),
 	);

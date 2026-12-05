@@ -18,6 +18,7 @@ import ComplaintEntity, {
 	type ComplaintReason,
 	ComplaintReasonEnum,
 } from '@/features/complaint/complaint.entity';
+import { loadAdminId } from '@/features/user/database/user.seed';
 import UserEntity from '@/features/user/user.entity';
 import type { EntityId } from '@/shared/types/entity-id.type';
 
@@ -64,6 +65,7 @@ export const complaintSeed: SeedDefinition = {
 			TARGET_COMMENTS,
 		);
 		const userIds = await loadIds(manager, UserEntity);
+		const moderatorId = (await loadAdminId(manager)) ?? userIds[0];
 
 		if (
 			userIds.length === 0 ||
@@ -125,7 +127,7 @@ export const complaintSeed: SeedDefinition = {
 							entityType: target.type,
 							entityId,
 							userId: userIds[reporter],
-							moderatorId: userIds[0],
+							moderatorId,
 							index,
 							random,
 						}),

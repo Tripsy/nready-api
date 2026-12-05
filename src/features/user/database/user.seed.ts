@@ -1,5 +1,7 @@
+import type { EntityManager } from 'typeorm';
 import {
 	isDirectRun,
+	loadIds,
 	randomPick,
 	type SeedDefinition,
 	type SeedSummary,
@@ -11,21 +13,21 @@ import UserEntity, {
 	UserOperatorTypeEnum,
 	UserStatusEnum,
 } from '@/features/user/user.entity';
+import type { EntityId } from '@/shared/types/entity-id.type';
 import { UserRoleEnum } from '@/shared/types/user-role.type';
 
 const TARGET = 12;
 
 /**
- * Demo credentials, stored here in plaintext deliberately: `UserSubscriber.beforeInsert`
+ * The demo password, stored here in plaintext deliberately: `UserSubscriber.beforeInsert`
  * hashes `password` on the way in, so a pre-hashed value would be hashed a second time and
  * no login would ever match it. The same hook fills `password_updated_at`, which is why no
  * row below sets it.
  *
  * Fine to hold in the repository because these accounts only ever exist in a seeded
- * development database - never point this seed at anything else.
+ * development database - never point this seed at anything else. No administrator is seeded
+ * here: the first one comes from `account/database/admin.seed.ts`, with its own credentials.
  */
-const ADMIN_EMAIL = 'admin@demo.test';
-const ADMIN_PASSWORD = 'Admin123!';
 const DEFAULT_PASSWORD = 'Test123!';
 
 const FIRST_NAMES = [
@@ -53,6 +55,21 @@ const LAST_NAMES = [
 	'Barbu',
 ] as const;
 
+/**
+ * The earliest administrator - the one `admin.seed.ts` creates, when it has run - for the seeds
+ * that attribute moderation to somebody. Undefined when there is none; this seed creates no
+ * administrator, so the caller falls back to an account of its own choosing.
+ */
+export async function loadAdminId(
+	manager: EntityManager,
+): Promise<EntityId | undefined> {
+	const [adminId] = await loadIds(manager, UserEntity, {
+		role: UserRoleEnum.ADMIN,
+	});
+
+	return adminId;
+}
+
 export const userSeed: SeedDefinition = {
 	name: 'user',
 	run: async ({ manager, random }): Promise<SeedSummary> =>
@@ -64,21 +81,6 @@ export const userSeed: SeedDefinition = {
 			keyColumn: 'email',
 			buildRow: (index) => {
 				const now = new Date();
-
-				// Index 0 is always the admin, so a fresh database is never left without a
-				// way in - the rest of the demo data is unusable without one.
-				if (index === 0) {
-					return {
-						name: 'Demo Admin',
-						email: ADMIN_EMAIL,
-						email_verified_at: now,
-						password: ADMIN_PASSWORD,
-						language: 'en',
-						status: UserStatusEnum.ACTIVE,
-						role: UserRoleEnum.ADMIN,
-						operator_type: null,
-					};
-				}
 
 				// Roughly a third staff operators, the rest ordinary members - the shape of
 				// a storefront's account table.

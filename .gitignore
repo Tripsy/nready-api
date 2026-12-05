@@ -39,6 +39,7 @@ audit.json
 .claude/mcp/node_modules/
 
 # Custom
+/storage/
 /backup/*
 !/backup/.gitkeep
 /cli/tmp

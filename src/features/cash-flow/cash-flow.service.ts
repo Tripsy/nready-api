@@ -17,6 +17,7 @@ import CashFlowEntity, {
 	REFUNDABLE_STATUSES,
 	STATUS_TRANSITIONS,
 	toGrossAmount,
+	VAT_EXEMPT_CATEGORIES,
 } from '@/features/cash-flow/cash-flow.entity';
 import {
 	notifyCashFlowCompleted,
@@ -144,30 +145,32 @@ export class CashFlowService {
 			);
 		}
 
-		if (deps.parentEntry.amount < deps.inputAmount) {
-			throw new CustomError(
-				409,
-				lang('cash-flow.error.refund_amount_mismatch', {
-					max_amount: (deps.parentEntry.amount / 100)
-						.toFixed(2)
-						.toString(),
-				}),
-			);
-		}
+		// `refundedAmount` is a sum of positive amounts, so this also caps a single refund at
+		// the parent's own amount
+		const availableAmount = deps.parentEntry.amount - deps.refundedAmount;
 
-		if (deps.parentEntry.amount - deps.refundedAmount < deps.inputAmount) {
+		if (availableAmount < deps.inputAmount) {
 			throw new CustomError(
 				409,
 				lang('cash-flow.error.refund_amount_mismatch', {
-					max_amount: (
-						(deps.parentEntry.amount - deps.refundedAmount) /
-						100
-					)
-						.toFixed(2)
-						.toString(),
+					max_amount: this.formatGrossAmount(
+						availableAmount,
+						deps.parentEntry.vat_rate,
+					),
 				}),
 			);
 		}
+	}
+
+	/**
+	 * A stored (net, scaled) amount as the gross figure a user enters and reads, for messages.
+	 * A refund carries its parent's rate (`resolveVatRate`), so the parent's rate converts
+	 * the remaining refundable amount.
+	 */
+	private formatGrossAmount(storedAmount: number, vatRate: number): string {
+		const netAmount = storedAmount / 10 ** AMOUNT_DECIMALS;
+
+		return (netAmount * (1 + vatRate / 100)).toFixed(2);
 	}
 
 	/**
@@ -340,6 +343,28 @@ export class CashFlowService {
 	}
 
 	/**
+	 * The stored rate is decided here, not taken from the request as-is:
+	 * 	- a correction reverses its parent, so it carries the parent's rate - otherwise the
+	 * 	  gross of the refund would not offset the gross of what it refunds
+	 * 	- a VAT-exempt category is always 0, whatever the caller sent
+	 */
+	public resolveVatRate(
+		category: CashFlowCategory,
+		vatRate: number,
+		parentEntry: CashFlowEntity | null,
+	): number {
+		if (parentEntry) {
+			return parentEntry.vat_rate;
+		}
+
+		if (arrayHasValue(category, VAT_EXEMPT_CATEGORIES)) {
+			return 0;
+		}
+
+		return vatRate;
+	}
+
+	/**
 	 * @description Used by a caller that already holds a transaction - a checkout raising the
 	 * payment request for the order it is writing in the same breath
 	 *
@@ -387,7 +412,11 @@ export class CashFlowService {
 			category: data.category,
 			method: data.method,
 			amount: inputAmount,
-			vat_rate: data.vat_rate,
+			vat_rate: this.resolveVatRate(
+				data.category,
+				data.vat_rate,
+				parentEntry,
+			),
 			currency: currency,
 			exchange_rate: await this.getExchangeRate(currency, parentEntry),
 			external_reference: data.external_reference,
@@ -560,10 +589,26 @@ export class CashFlowService {
 			data.operational_records,
 		);
 
+		/*
+		 * A correction keeps the rate it was created with (its parent's) instead of reloading
+		 * the parent: a parent with a refund attached is `completed`, which is not a mutable
+		 * status, so its rate cannot have changed since.
+		 */
+		const vatRate = entry.parent_id
+			? entry.vat_rate
+			: this.resolveVatRate(
+					data.category ?? entry.category,
+					data.vat_rate ?? entry.vat_rate,
+					null,
+				);
+
 		const resultEntry = await dataSource.transaction(async (manager) => {
 			const repository = manager.getRepository(CashFlowEntity);
 
 			Object.assign(entry, pickValuesFromObject(data, paramsUpdateList));
+
+			// After the assign, which copies the raw request value over the resolved one
+			entry.vat_rate = vatRate;
 
 			const resultEntry = await repository.save(entry);
 

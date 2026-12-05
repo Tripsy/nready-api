@@ -2,6 +2,7 @@ import {
 	ImageSectionEnum,
 	ImageStatusEnum,
 } from '@/features/image/image.entity';
+import { singleFileUpload } from '@/middleware/upload.middleware';
 import {
 	validateParamsWhenEnum,
 	validateParamsWhenId,
@@ -17,6 +18,21 @@ export default async () => {
 		basePath: '/images',
 		controller: imageController,
 		routes: {
+			// Ahead of `/:section/:entity_id`, which would otherwise take `upload` for a section
+			upload: {
+				path: '/upload',
+				method: 'post',
+				handlers: [singleFileUpload('file')],
+			},
+			discardUpload: {
+				path: '/upload',
+				method: 'delete',
+			},
+			file: {
+				path: '/:id/file',
+				method: 'get',
+				handlers: [validateParamsWhenId('id')],
+			},
 			create: {
 				path: '/:section/:entity_id',
 				method: 'post',

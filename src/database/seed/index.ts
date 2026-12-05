@@ -39,7 +39,8 @@ import { warehouseMovementSeed } from '@/features/warehouse-movement/database/wa
  * The `permission` and `template` seeds are not listed. They are reference data with
  * wipe-and-insert semantics, not demo volume, and are run on their own - as is
  * `account/database/admin.seed.ts`, which is keyed to `ADMIN_EMAIL`/`ADMIN_PASSWORD` and
- * would make `pnpm run seed` require an environment to be configured.
+ * would make `pnpm run seed` require an environment to be configured. Demo data seeds no
+ * administrator, so run it before signing in to a fresh database.
  */
 const seeds: readonly SeedDefinition[] = [
 	// No parents; the documents that draw from it are seeded later

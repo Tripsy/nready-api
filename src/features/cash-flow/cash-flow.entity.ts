@@ -157,6 +157,15 @@ export type CashFlowMethod =
 export const AMOUNT_DECIMALS = 4;
 
 /**
+ * Categories that never carry VAT: insurance (exempt) and state taxes / fees. Their `vat_rate`
+ * is always stored as 0, so gross equals net equals what was actually paid.
+ */
+export const VAT_EXEMPT_CATEGORIES: readonly CashFlowCategory[] = [
+	CashFlowCategoryEnum.INSURANCE,
+	CashFlowCategoryEnum.TAXES,
+];
+
+/**
  * Hard-rules:
  * 	- Only MUTABLE_STATUSES can be updated (therefore REFUND, PARTIALLY_UPDATED cannot be updated)
  * 	- Only REFUNDABLE_STATUSES are available for REFUND
@@ -164,6 +173,9 @@ export const AMOUNT_DECIMALS = 4;
  * 	- On `delete` if entry has refunds the operation is blocked unless `force` argument is present and then refunds are also deleted
  * 	- Status update is controlled via STATUS_TRANSITIONS
  * 	- `amount` is stored as positive number without decimals
+ * 	- `amount` is the NET value, in the request and in storage. People enter and read gross
+ * 	  (the receipt total), so the nready-ui forms take gross and send
+ * 	  `calcNetAmount(gross, vat_rate)`, and lists show `gross_amount`
  * 	- `gross_amount` is calculated based on `amount` and `vat_rate` (depends on AMOUNT_DECIMALS)
  * 	- `net_amount` is calculated based on `amount` and `vat_rate` (depends on AMOUNT_DECIMALS)
  */

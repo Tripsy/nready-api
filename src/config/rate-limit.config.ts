@@ -127,6 +127,9 @@ export function getRateLimiter(type: RateLimiterType = 'api') {
 			status: 429,
 			error: lang('shared.rate_limit.error'),
 			message: lang(configs[type].message),
+			// Same contract as the response envelope's `message_key`: the frontend
+			// translates it and falls back to `message`
+			message_key: configs[type].message,
 		}),
 	});
 
