@@ -22,10 +22,11 @@ import ProductEntity, {
 	WORKFLOW_TRANSITIONS,
 } from '@/features/product/product.entity';
 import { getProductRepository } from '@/features/product/product.repository';
-import type {
-	ProductAttributeType,
-	ProductBundleItemType,
-	ProductValidator,
+import {
+	OrderByEnum,
+	type ProductAttributeType,
+	type ProductBundleItemType,
+	type ProductValidator,
 } from '@/features/product/product.validator';
 import ProductAttributeEntity from '@/features/product/product-attribute.entity';
 import ProductAttributeRepository, {
@@ -2344,8 +2345,19 @@ export class ProductService {
 
 		await this.applyFacets(query, data.filter.attribute, categoryIds);
 
+		query.orderBy(data.order_by, data.direction);
+
+		/*
+		 * The tie-breaker follows the requested direction, so the page matches
+		 * `IDX_product_created_at_id` as a whole and the plan stops at the limit. Left to itself,
+		 * TypeORM's distinct-id subquery appends `id ASC`, which only one direction can read
+		 * straight off the index.
+		 */
+		if (data.order_by !== OrderByEnum.ID) {
+			query.orderBy(OrderByEnum.ID, data.direction);
+		}
+
 		const [entries, total] = await query
-			.orderBy(data.order_by, data.direction)
 			.pagination(data.page, data.limit)
 			.all(true);
 

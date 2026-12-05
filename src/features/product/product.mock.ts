@@ -168,4 +168,7 @@ export const productOutputPayloads = {
 	create: productValidator.create.parse(productInputPayloads.create),
 	update: productValidator.update.parse(productInputPayloads.update),
 	find: productValidator.find.parse(productInputPayloads.find),
+	publicFind: productValidator.publicFind.parse(
+		productInputPayloads.publicFind,
+	),
 };

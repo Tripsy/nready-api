@@ -14,7 +14,10 @@ import {
 } from '@/features/product/product.mock';
 import type { ProductQuery } from '@/features/product/product.repository';
 import { ProductService } from '@/features/product/product.service';
-import type { ProductValidator } from '@/features/product/product.validator';
+import {
+	OrderByEnum,
+	type ProductValidator,
+} from '@/features/product/product.validator';
 import { ProductAttributeRepository } from '@/features/product/product-attribute.repository';
 import { ProductAvailabilityRepository } from '@/features/product/product-availability.repository';
 import { ProductBundleRepository } from '@/features/product/product-bundle.repository';
@@ -33,7 +36,9 @@ import { ProductOptionRepository } from '@/features/product/product-option.repos
 import { ProductTagRepository } from '@/features/product/product-tag.repository';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
 import { ProductVariantRepository } from '@/features/product/product-variant.repository';
+import { vatRateService } from '@/features/vat-rate/vat-rate.service';
 import { cacheProvider } from '@/providers/cache.provider';
+import { OrderDirectionEnum } from '@/shared/abstracts/entity.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import { MeasureUnitEnum } from '@/shared/types/measure-unit.type';
 import {
@@ -1175,6 +1180,51 @@ describe('ProductService', () => {
 		service,
 		productOutputPayloads.find,
 	);
+
+	/*
+	 * The page has to match `IDX_product_created_at_id` as a whole for the plan to stop at the
+	 * limit instead of sorting the sellable catalog, so the `id` tie-breaker follows the
+	 * requested direction rather than TypeORM's default ascending one.
+	 */
+	describe('findByFilterPublic ordering', () => {
+		function publicFind(
+			order_by: (typeof OrderByEnum)[keyof typeof OrderByEnum],
+			direction: (typeof OrderDirectionEnum)[keyof typeof OrderDirectionEnum],
+		) {
+			return { ...productOutputPayloads.publicFind, order_by, direction };
+		}
+
+		beforeEach(() => {
+			mockProduct.query.all.mockResolvedValue([[], 0] as never);
+			jest.spyOn(vatRateService, 'resolverFor').mockResolvedValue(
+				{} as never,
+			);
+		});
+
+		it.each([OrderDirectionEnum.ASC, OrderDirectionEnum.DESC])(
+			'breaks created_at ties by id, %s',
+			async (direction) => {
+				await service.findByFilterPublic(
+					publicFind(OrderByEnum.CREATED_AT, direction),
+				);
+
+				expect(mockProduct.query.orderBy.mock.calls).toEqual([
+					[OrderByEnum.CREATED_AT, direction],
+					[OrderByEnum.ID, direction],
+				]);
+			},
+		);
+
+		it('orders by id once when id is the requested order', async () => {
+			await service.findByFilterPublic(
+				publicFind(OrderByEnum.ID, OrderDirectionEnum.DESC),
+			);
+
+			expect(mockProduct.query.orderBy.mock.calls).toEqual([
+				[OrderByEnum.ID, OrderDirectionEnum.DESC],
+			]);
+		});
+	});
 
 	testServiceDelete<ProductEntity, ProductQuery>(mockProduct.query, service);
 
