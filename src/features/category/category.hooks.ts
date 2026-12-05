@@ -7,8 +7,9 @@ import type { EntityId } from '@/shared/types/entity-id.type';
  * A move re-roots a whole subtree, so anything derived from a category's ancestry - not from the
  * category row itself - goes stale without one of its own rows being written. `product` answers:
  * it caches the attribute definitions a set of categories inherits through the closure table
- * (`ProductCategoryAttributeService.resolveLayoutByLabel`). It depends on `category` and registers
- * from its bootstrap, so `category` imports nothing of it.
+ * (`ProductCategoryAttributeService.resolveLayoutByLabel`), and bakes them into each cached
+ * product page. It depends on `category` and registers from its bootstrap, so `category` imports
+ * nothing of it.
  *
  * A notification: the move is committed by the time it is raised, and a failing handler is
  * logged rather than handed back to the editor as a 500 for a move that already happened.

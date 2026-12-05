@@ -9,6 +9,7 @@ import dataSource from '@/config/data-source.config';
 import { lang } from '@/config/message.setup';
 import { BadRequestError, CustomError } from '@/exceptions';
 import CategoryContentEntity from '@/features/category/category-content.entity';
+import ProductEntity from '@/features/product/product.entity';
 import ProductAttributeEntity from '@/features/product/product-attribute.entity';
 import ProductCategoryAttributeEntity, {
 	type ProductCategoryAttributeScope,
@@ -286,9 +287,9 @@ export class ProductCategoryAttributeService {
 				return saved;
 			});
 
-			// The new row has no id-keyed entry yet, but it joins every cached layout of
-			// its category subtree
-			await this.cleanLayoutCache();
+			// The new row has no id-keyed entry yet, but it joins every cached layout and
+			// product page of its category subtree
+			await this.cleanStorefrontCache([created.id]);
 
 			return created;
 		} catch (error) {
@@ -416,7 +417,7 @@ export class ProductCategoryAttributeService {
 		const saved = await this.repository.save(data);
 
 		await cleanEntityCache(ProductCategoryAttributeEntity, saved.id);
-		await this.cleanLayoutCache();
+		await this.cleanStorefrontCache([saved.id]);
 
 		return saved;
 	}
@@ -470,7 +471,7 @@ export class ProductCategoryAttributeService {
 			});
 
 		await cleanEntityCache(ProductCategoryAttributeEntity, updated.id);
-		await this.cleanLayoutCache();
+		await this.cleanStorefrontCache([updated.id]);
 
 		return updated;
 	}
@@ -680,6 +681,79 @@ export class ProductCategoryAttributeService {
 	}
 
 	/**
+	 * Everything the storefront derives from a set of definitions, dropped after a write to
+	 * them: every cached layout, then the product pages of each definition's category subtree.
+	 *
+	 * The product page (`product:<id>:<language>:public-read`) bakes each attribute's and
+	 * variant axis's `sort_order`, `unit` and `suffix` into its payload, and only a write to the
+	 * product itself would otherwise clear it. Applying the layout on top of the cached payload at
+	 * read time would avoid this, but means parsing the stored text on the hottest read.
+	 *
+	 * The layout goes first: a page rebuilt between the two cleans then reads the new layout, and
+	 * one already in flight with the old one is forgotten by the page clean.
+	 *
+	 * Resolved from the definition ids with no `deleted_at` filter on the definition, so the same
+	 * call serves a delete and a restore. The product ids are one indexed query, and the clean is
+	 * one pass over the `product` keyspace however many there are - a definition on a root
+	 * category reaches the whole catalog, which a definition edit is rare enough to afford.
+	 */
+	private async cleanStorefrontCache(
+		definitionIds: EntityId[],
+	): Promise<void> {
+		await this.cleanLayoutCache();
+
+		if (definitionIds.length === 0) {
+			return;
+		}
+
+		const rows: { product_id: EntityId }[] = await dataSource.query(
+			`SELECT DISTINCT link.product_id
+			FROM product_category_attribute definition
+			JOIN category_closure closure ON closure.id_ancestor = definition.category_id
+			JOIN product_category link ON link.category_id = closure.id_descendant
+			WHERE definition.id = ANY($1::uuid[]) AND link.deleted_at IS NULL`,
+			[definitionIds],
+		);
+
+		await cleanEntityCacheMany(
+			ProductEntity,
+			rows.map((row) => row.product_id),
+		);
+	}
+
+	/**
+	 * What a category move leaves stale on the storefront: the closure walk a layout is resolved
+	 * through changed with no definition written, so every cached layout goes, and so does the
+	 * product page of every product linked into the moved subtree - it baked the inherited
+	 * definitions' quoting and order in. Raised from `category.hooks.ts`, answered by
+	 * `product.bootstrap.ts`.
+	 *
+	 * `categoryIds` is the moved category and every descendant, so the links are matched
+	 * directly - no closure walk is needed on top.
+	 */
+	public async cleanCategoryStorefrontCache(
+		categoryIds: EntityId[],
+	): Promise<void> {
+		await this.cleanLayoutCache();
+
+		if (categoryIds.length === 0) {
+			return;
+		}
+
+		const rows: { product_id: EntityId }[] = await dataSource.query(
+			`SELECT DISTINCT product_id
+			FROM product_category
+			WHERE category_id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+			[categoryIds],
+		);
+
+		await cleanEntityCacheMany(
+			ProductEntity,
+			rows.map((row) => row.product_id),
+		);
+	}
+
+	/**
 	 * Reorders one category's definitions - the set a product's form is drawn from, in the order
 	 * it draws them.
 	 *
@@ -733,7 +807,7 @@ export class ProductCategoryAttributeService {
 		});
 
 		await cleanEntityCacheMany(ProductCategoryAttributeEntity, ids);
-		await this.cleanLayoutCache();
+		await this.cleanStorefrontCache(ids);
 	}
 
 	public findById(
@@ -781,12 +855,12 @@ export class ProductCategoryAttributeService {
 
 	public async delete(id: EntityId) {
 		await this.repository.createQuery().filterById(id).delete();
-		await this.cleanLayoutCache();
+		await this.cleanStorefrontCache([id]);
 	}
 
 	public async restore(id: EntityId) {
 		await this.repository.createQuery().filterById(id).restore();
-		await this.cleanLayoutCache();
+		await this.cleanStorefrontCache([id]);
 	}
 
 	public findByFilter(

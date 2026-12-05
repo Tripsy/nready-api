@@ -722,11 +722,14 @@ the `product-category-attribute` data source.
 `sort_order` / `unit` / `suffix` per label and scope, keyed by the sorted category set
 (`product_category_attribute:layout:<digest>`), for the listing's axis order, the product page's
 attribute table and the facet filter. It holds no wording, so a term rename does not reach it -
-only a definition write (each one calls `cleanLayoutCache`) or a category move, which changes the
-closure walk without writing a definition (`category.hooks.ts`, answered by `product.bootstrap.ts`).
-A write path validates against `resolveDefinitionsByLabel`, uncached - a value accepted against a
-definition removed a moment ago would be stored for good. A new writer of
-`product_category_attribute` has to call `cleanLayoutCache` after its commit.
+only a definition write or a category move, which changes the closure walk without writing a
+definition (`category.hooks.ts`, answered by `product.bootstrap.ts`). The product page's cached
+`public-read` payload bakes the same `sort_order` / `unit` / `suffix` in, so both events also drop
+the page of every product in the affected subtree, resolved through the closure table and cleaned
+in one pass (`cleanStorefrontCache` / `cleanCategoryStorefrontCache`). A write path validates
+against `resolveDefinitionsByLabel`, uncached - a value accepted against a definition removed a
+moment ago would be stored for good. A new writer of `product_category_attribute` has to call
+`cleanStorefrontCache` with the definition ids after its commit.
 
 **Every read that draws a control joins the wording**, because the rows carry ids and nothing else
 to name them by: `find` brings the label, `read` brings the label and each option's term, and

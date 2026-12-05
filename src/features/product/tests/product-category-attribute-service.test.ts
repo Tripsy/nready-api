@@ -1,6 +1,7 @@
 import { expect, jest } from '@jest/globals';
 import { QueryFailedError } from 'typeorm';
 import dataSource from '@/config/data-source.config';
+import ProductEntity from '@/features/product/product.entity';
 import ProductAttributeEntity from '@/features/product/product-attribute.entity';
 import type ProductCategoryAttributeEntity from '@/features/product/product-category-attribute.entity';
 import {
@@ -43,6 +44,10 @@ function echoSave(save: unknown): void {
 describe('ProductCategoryAttributeService', () => {
 	beforeEach(() => {
 		jest.restoreAllMocks();
+
+		// Every definition write resolves the product pages it leaves stale with a raw query;
+		// none by default, so the writes under test reach no database
+		jest.spyOn(dataSource, 'query').mockResolvedValue([]);
 	});
 
 	const mock = createMockRepository<
@@ -719,6 +724,75 @@ describe('ProductCategoryAttributeService', () => {
 			expect(deleteByPattern).toHaveBeenCalledWith(
 				expect.stringMatching(/product_category_attribute:layout\*$/),
 			);
+		});
+
+		/*
+		 * The product page bakes each definition's quoting and order into its cached payload,
+		 * so a definition write has to reach the pages of its category subtree too.
+		 */
+		it.each([
+			['delete', () => service.delete(mockId(1))],
+			['restore', () => service.restore(mockId(1))],
+		])(
+			'drops the product pages of the subtree on %s',
+			async (_name, write) => {
+				const query = jest
+					.spyOn(dataSource, 'query')
+					.mockResolvedValue([
+						{ product_id: mockId(20) },
+						{ product_id: mockId(21) },
+					]);
+				const deleteByIdents = jest.spyOn(
+					cacheProvider,
+					'deleteByIdents',
+				);
+
+				await write();
+
+				expect(query).toHaveBeenCalledWith(
+					expect.stringContaining('category_closure'),
+					[[mockId(1)]],
+				);
+				expect(deleteByIdents).toHaveBeenCalledWith(
+					ProductEntity.NAME,
+					[mockId(20), mockId(21)],
+				);
+			},
+		);
+
+		it('drops the layouts and the moved subtree product pages on a category move', async () => {
+			const query = jest
+				.spyOn(dataSource, 'query')
+				.mockResolvedValue([
+					{ product_id: mockId(20) },
+					{ product_id: mockId(21) },
+				]);
+			const deleteByPattern = jest.spyOn(
+				cacheProvider,
+				'deleteByPattern',
+			);
+			const deleteByIdents = jest.spyOn(cacheProvider, 'deleteByIdents');
+
+			await service.cleanCategoryStorefrontCache([mockId(5), mockId(6)]);
+
+			expect(deleteByPattern).toHaveBeenCalledWith(
+				expect.stringMatching(/product_category_attribute:layout\*$/),
+			);
+			expect(query).toHaveBeenCalledWith(expect.any(String), [
+				[mockId(5), mockId(6)],
+			]);
+			expect(deleteByIdents).toHaveBeenCalledWith(ProductEntity.NAME, [
+				mockId(20),
+				mockId(21),
+			]);
+		});
+
+		it('resolves nothing for an empty move', async () => {
+			const query = jest.spyOn(dataSource, 'query');
+
+			await service.cleanCategoryStorefrontCache([]);
+
+			expect(query).not.toHaveBeenCalled();
 		});
 	});
 
