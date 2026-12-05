@@ -99,33 +99,14 @@ export class CartValidator extends BaseValidator<typeof validatorMessages> {
 	 * lines, which tells the shopper far more than a 422 on the code would.
 	 *
 	 * Normalized here rather than in the controller, so the cart is written the one way the
-	 * `product_price` lookup matches - the `required` overloads exist because that lookup takes
-	 * a `string`, and a schema typed `string | undefined` pushes the coercion back out.
+	 * `product_price` lookup matches.
 	 */
-	private currencySchema(required: true): z.ZodType<string>;
-	private currencySchema(required: false): z.ZodType<string | undefined>;
-
-	private currencySchema(
-		required: boolean,
-	): z.ZodType<string> | z.ZodType<string | undefined> {
-		const message = this.getMessage('invalid_currency');
-		const length = {
+	private currencySchema(): z.ZodType<string> {
+		return this.validateString(this.getMessage('invalid_currency'), {
+			required: true,
 			minChars: CURRENCY_CODE_CHARS,
 			maxChars: CURRENCY_CODE_CHARS,
-		};
-
-		if (required) {
-			return this.validateString(message, {
-				required: true,
-				...length,
-			}).transform(normalizeCurrency);
-		}
-
-		return this.validateString(message, { required: false, ...length })
-			.transform((value) =>
-				value === undefined ? value : normalizeCurrency(value),
-			)
-			.optional();
+		}).transform(normalizeCurrency);
 	}
 
 	/**
@@ -204,7 +185,7 @@ export class CartValidator extends BaseValidator<typeof validatorMessages> {
 	});
 
 	readonly setCurrency = z.object({
-		currency: this.currencySchema(true),
+		currency: this.currencySchema(),
 	});
 
 	/**
@@ -312,11 +293,32 @@ export class CartValidator extends BaseValidator<typeof validatorMessages> {
 		defaultPage: 1,
 
 		filterSchema: {
-			user_id: this.validateId(
-				this.getMessage('invalid_id', { name: 'user_id' }),
+			create_at_start: this.validateDate(
+				{
+					invalid_date: this.getMessage('invalid_date'),
+					invalid_date_format: this.getMessage('invalid_date_format'),
+				},
 				{ required: false },
 			),
-			currency: this.currencySchema(false),
+			create_at_end: this.validateDate(
+				{
+					invalid_date: this.getMessage('invalid_date'),
+					invalid_date_format: this.getMessage('invalid_date_format'),
+				},
+				{ required: false },
+			),
 		},
+	}).superRefine((data, ctx) => {
+		if (
+			data.filter?.create_at_start &&
+			data.filter?.create_at_end &&
+			data.filter.create_at_start > data.filter.create_at_end
+		) {
+			ctx.addIssue({
+				path: ['filter', 'create_at_start'],
+				message: this.getMessage('invalid_date_range'),
+				code: 'custom',
+			});
+		}
 	});
 }
