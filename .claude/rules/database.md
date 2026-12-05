@@ -211,7 +211,8 @@ migrated database has a way in. Credentials are read from `ADMIN_EMAIL` / `ADMIN
 **no defaults**: a fallback would be a published administrator password the moment it runs anywhere
 real. Keyed on email, so re-running is a no-op and never resets an existing admin's password.
 Deliberately absent from the `seeds` array, so `pnpm run seed` stays runnable with no environment
-configured.
+configured. It is the only source of an administrator - demo data seeds none - so a development
+database runs it too, after the reference data.
 
 **Demo data** - generated volume for local development, driven by `src/database/seed/`.
 

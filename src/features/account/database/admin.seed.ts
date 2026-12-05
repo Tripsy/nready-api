@@ -13,8 +13,10 @@ import { UserRoleEnum } from '@/shared/types/user-role.type';
  * Creates the first administrator, so a freshly migrated database has a way in.
  *
  * Written in the same standalone style as `permission.seed.ts` and `template.seed.ts` -
- * owning its connection lifecycle and runnable directly - rather than as a
- * `SeedDefinition`, because this project has no seed runner to register one with.
+ * owning its connection lifecycle and runnable directly - rather than as a `SeedDefinition`:
+ * it is the production bootstrap, run once per environment with its own credentials, while
+ * `pnpm run seed` is demo volume that seeds no administrator - in development too, this is
+ * where the first one comes from.
  *
  * Credentials come from the environment and have no defaults, deliberately: a fallback
  * would be a published administrator password the moment this runs anywhere real.

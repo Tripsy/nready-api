@@ -119,7 +119,8 @@ tsx src/features/template/database/template.seed.ts
 tsx src/features/permission/database/permission.seed.ts
 tsx src/features/account/database/admin.seed.ts   # needs ADMIN_EMAIL / ADMIN_PASSWORD
 
-pnpm run seed               # demo data, every entity in foreign-key order
+pnpm run seed               # demo data, every entity in foreign-key order - no admin;
+                            # that is admin.seed.ts
 pnpm run seed brand         # one entity
 
 tsx cli/feature.ts <feature> install|remove|upgrade   # feature installer

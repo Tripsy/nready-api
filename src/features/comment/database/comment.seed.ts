@@ -18,6 +18,7 @@ import CommentEntity, {
 	type CommentType,
 	CommentTypeEnum,
 } from '@/features/comment/comment.entity';
+import { loadAdminId } from '@/features/user/database/user.seed';
 import UserEntity from '@/features/user/user.entity';
 import { hashIp } from '@/helpers/security.helper';
 import type { EntityId } from '@/shared/types/entity-id.type';
@@ -84,6 +85,7 @@ export const commentSeed: SeedDefinition = {
 			TARGET_ARTICLES,
 		);
 		const userIds = await loadIds(manager, UserEntity);
+		const moderatorId = (await loadAdminId(manager)) ?? userIds[0];
 
 		if (articleIds.length === 0 || userIds.length === 0) {
 			return {
@@ -119,6 +121,7 @@ export const commentSeed: SeedDefinition = {
 								: randomPick(random, ROOT_STATUSES),
 						index,
 						userIds,
+						moderatorId,
 						random,
 					}),
 				);
@@ -169,6 +172,7 @@ export const commentSeed: SeedDefinition = {
 						status: CommentStatusEnum.APPROVED,
 						index: index + ROOTS_PER_ARTICLE,
 						userIds,
+						moderatorId,
 						random,
 					}),
 					parent_id: parentId,
@@ -234,6 +238,8 @@ type BuildCommentOptions = {
 	status: CommentStatus;
 	index: number;
 	userIds: EntityId[];
+	/** An administrator, or the first account when none exists yet. */
+	moderatorId: EntityId | undefined;
 	random: Random;
 };
 
@@ -242,7 +248,8 @@ type BuildCommentOptions = {
  * both and the member branch neither - a member is identified by their account.
  */
 function buildComment(options: BuildCommentOptions): Partial<CommentEntity> {
-	const { articleId, content, status, index, userIds, random } = options;
+	const { articleId, content, status, index, userIds, moderatorId, random } =
+		options;
 
 	const isGuest = index % GUEST_EVERY === 0;
 	const isModerated = status !== CommentStatusEnum.PENDING;
@@ -262,7 +269,7 @@ function buildComment(options: BuildCommentOptions): Partial<CommentEntity> {
 		is_pinned: index === 0,
 		is_staff: false,
 		moderated_at: isModerated ? randomPastDate(random, 30) : null,
-		moderated_by: isModerated ? userIds[0] : null,
+		moderated_by: isModerated ? (moderatorId ?? null) : null,
 		moderation_reason:
 			status === CommentStatusEnum.SPAM ? 'Detected as spam' : null,
 	};
