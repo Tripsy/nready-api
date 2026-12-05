@@ -2,11 +2,13 @@ import { jest } from '@jest/globals';
 import type { Express } from 'express';
 import request from 'supertest';
 import { createApp } from '@/app';
+import { Configuration } from '@/config/settings.config';
 import { NotFoundError } from '@/exceptions';
 import { getProductEntityMock } from '@/features/product/product.mock';
 import productRoutes from '@/features/product/product.routes';
 import { productService } from '@/features/product/product.service';
 import productPublicRoutes from '@/features/product/product-public.routes';
+import { cacheProvider } from '@/providers/cache.provider';
 import { withDebugResponse } from '@/tests/jest-controller.setup';
 
 let app: Express;
@@ -69,8 +71,7 @@ describe(controller, () => {
 
 	/*
 	 * The slug resolves to an id first, so the cached payload is keyed the way
-	 * `cleanEntityCache` invalidates - by `product:<id>*`. A slug-keyed entry would outlive an
-	 * edit until its TTL, and the sellable window would be baked into it.
+	 * `cleanEntityCache` invalidates - by `product:<id>*`, and an edit shows at once.
 	 */
 	it('read should resolve the slug before loading the payload', async () => {
 		const resolvePublicRef = jest
@@ -132,6 +133,60 @@ describe(controller, () => {
 
 		expect(findByFilterPublic).toHaveBeenCalled();
 		expect(findByFilter).not.toHaveBeenCalled();
+	});
+
+	/*
+	 * Neither the slug lookup nor the listing is invalidated by any write, so both must be held
+	 * for the short `cache.publicTtl` - never the default TTL - while the id-keyed payload keeps
+	 * the default, since `cleanEntityCache` drops it on every edit.
+	 */
+	it('read caches the slug lookup for the public TTL only', async () => {
+		const cacheGet = jest.spyOn(cacheProvider, 'get');
+
+		jest.spyOn(productService, 'resolvePublicRef').mockResolvedValue(
+			entity,
+		);
+		jest.spyOn(productService, 'getPublicEntryById').mockResolvedValue(
+			publicEntry,
+		);
+
+		await request(app).get(`${basePath}/pizza-margherita?language=en`);
+
+		expect(cacheGet).toHaveBeenCalledWith(
+			cacheProvider.buildKey(
+				'product',
+				'public-ref',
+				'en',
+				'pizza-margherita',
+			),
+			expect.any(Function),
+			Configuration.get('cache.publicTtl'),
+		);
+		expect(cacheGet).toHaveBeenCalledWith(
+			cacheProvider.buildKey('product', entity.id, 'en', 'public-read'),
+			expect.any(Function),
+		);
+	});
+
+	it('find caches the listing per query, for the public TTL', async () => {
+		const cacheGet = jest.spyOn(cacheProvider, 'get');
+
+		jest.spyOn(productService, 'findByFilterPublic').mockResolvedValue([
+			[],
+			0,
+		]);
+
+		await request(app).get(`${basePath}?page=1&filter[language]=en`);
+		await request(app).get(`${basePath}?page=2&filter[language]=en`);
+
+		const [firstKey, , firstTtl] = cacheGet.mock.calls[0];
+		const [secondKey] = cacheGet.mock.calls[1];
+
+		expect(firstKey).toContain(
+			cacheProvider.buildKey('product', 'public-list', 'en'),
+		);
+		expect(firstKey).not.toBe(secondKey);
+		expect(firstTtl).toBe(Configuration.get('cache.publicTtl'));
 	});
 
 	it('does not share a prefix with the authorized routes', () => {
