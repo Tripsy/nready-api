@@ -11,6 +11,12 @@ import {
 	CategoryTypeEnum,
 } from '@/features/category/category.entity';
 import {
+	type CategoryChangedPayload,
+	type CategoryMovedPayload,
+	registerCategoryChangedHandler,
+	registerCategoryMovedHandler,
+} from '@/features/category/category.hooks';
+import {
 	categoryInputPayloads,
 	categoryOutputPayloads,
 	getCategoryEntityMock,
@@ -20,6 +26,7 @@ import { CategoryService } from '@/features/category/category.service';
 import type { CategoryValidator } from '@/features/category/category.validator';
 import CategoryContentRepository from '@/features/category/category-content.repository';
 import { createCurrentDate } from '@/helpers/date.helper';
+import { cacheProvider } from '@/providers/cache.provider';
 import RepositoryAbstract from '@/shared/abstracts/repository.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import {
@@ -381,11 +388,28 @@ describe('CategoryService', () => {
 				.spyOn(CategoryContentRepository, 'saveContent')
 				.mockResolvedValue(undefined);
 
-			const result = await serviceCategory.updateDataWithContent(
-				entry,
-				updateData,
+			// Bootstraps do not run under `test`, so the slot is empty until filled here
+			const onMoved = jest.fn(
+				async (_payload: CategoryMovedPayload) => {},
 			);
+			registerCategoryMovedHandler(onMoved);
 
+			const onChanged = jest.fn(
+				async (_payload: CategoryChangedPayload) => {},
+			);
+			registerCategoryChangedHandler('test', onChanged);
+
+			const result = await serviceCategory
+				.updateDataWithContent(entry, updateData)
+				.finally(() => {
+					registerCategoryMovedHandler(null);
+					registerCategoryChangedHandler('test', null);
+				});
+
+			// The subtree whose ancestry changed - `findDescendants` includes the node itself
+			expect(onMoved).toHaveBeenCalledWith({ ids: [mockId(1)] });
+			// The contents came along, so the wording a page names it by changed too
+			expect(onChanged).toHaveBeenCalledWith({ ids: [entry.id] });
 			expect(transaction).toHaveBeenCalled();
 			expect(entry.parent).toEqual({ id: updateData.parent_id });
 			// The move lands it in a group it was never ordered against.
@@ -918,7 +942,14 @@ describe('CategoryService', () => {
 		});
 	});
 
+	/** The pattern `cleanPublicList` drops - every page of `CategoryPublicController.find` */
+	const publicListPattern = `${cacheProvider.buildKey('category', 'public-list')}*`;
+
 	it('should delete by id', async () => {
+		const deleteByPattern = jest
+			.spyOn(cacheProvider, 'deleteByPattern')
+			.mockResolvedValue(undefined);
+
 		jest.spyOn(serviceCategory, 'findById').mockResolvedValue({
 			...getCategoryEntityMock(),
 			deleted_at: null,
@@ -927,12 +958,27 @@ describe('CategoryService', () => {
 
 		mockTreeRepository([getCategoryEntityMock()]);
 
-		await serviceCategory.delete(mockId(1));
+		const onChanged = jest.fn(
+			async (_payload: CategoryChangedPayload) => {},
+		);
+		registerCategoryChangedHandler('test', onChanged);
+
+		await serviceCategory
+			.delete(mockId(1))
+			.finally(() => registerCategoryChangedHandler('test', null));
 
 		expect(mockCategory.query.delete).toHaveBeenCalledWith();
+		// A deleted category drops out of every page that joins it
+		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+		// The public listing is cached for hours and holds the row until dropped
+		expect(deleteByPattern).toHaveBeenCalledWith(publicListPattern);
 	});
 
 	it('should restore by id', async () => {
+		const deleteByPattern = jest
+			.spyOn(cacheProvider, 'deleteByPattern')
+			.mockResolvedValue(undefined);
+
 		mockCategory.query.firstOrFail.mockResolvedValue({
 			...getCategoryEntityMock(),
 			deleted_at: createCurrentDate(),
@@ -940,9 +986,19 @@ describe('CategoryService', () => {
 		});
 		mockCategory.query.restore.mockReturnThis();
 
-		await serviceCategory.restore(mockId(1));
+		const onChanged = jest.fn(
+			async (_payload: CategoryChangedPayload) => {},
+		);
+		registerCategoryChangedHandler('test', onChanged);
+
+		await serviceCategory
+			.restore(mockId(1))
+			.finally(() => registerCategoryChangedHandler('test', null));
 
 		expect(mockCategory.query.filterById).toHaveBeenCalledWith(mockId(1));
 		expect(mockCategory.query.restore).toHaveBeenCalledWith();
+		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+		// A restored row belongs back on pages cached without it
+		expect(deleteByPattern).toHaveBeenCalledWith(publicListPattern);
 	});
 });

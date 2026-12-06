@@ -11,6 +11,14 @@ import type { LogHistoryDestination } from '@/shared/types/log-history.type';
  * That inferred shape is what gives `Configuration.get()` its key union and return types -
  * annotating this `: Settings` would widen everything to `ObjectValue` and lose both.
  */
+/**
+ * A whole number of seconds from an env var, or the fallback when unset or not a number. An
+ * explicit 0 is kept - it is how a cache is switched off.
+ */
+function readSeconds(value: string | undefined, fallback: number): number {
+	return value && Number.isFinite(Number(value)) ? Number(value) : fallback;
+}
+
 function loadSettings() {
 	// Read directly from `process.env` rather than through `Configuration`: these decide
 	// values inside the settings object being built, so it does not exist yet.
@@ -18,6 +26,7 @@ function loadSettings() {
 	const isProduction = environment === 'production';
 	const isVerbose =
 		process.env.APP_DEBUG === 'true' || environment === 'test';
+	const cacheTtl = readSeconds(process.env.CACHE_TTL, 60);
 
 	return {
 		app: {
@@ -46,7 +55,7 @@ function loadSettings() {
 			),
 		},
 		language: {
-			default: process.env.APP_LANGUAGE_DEFAULT || 'ro',
+			default: process.env.APP_LANGUAGE_DEFAULT || 'en',
 			supported: (process.env.APP_LANGUAGE_SUPPORTED || 'ro,en')
 				.trim()
 				.split(','),
@@ -134,11 +143,40 @@ function loadSettings() {
 			enabled: process.env.RATE_LIMIT_ENABLED !== 'false',
 		},
 		cache: {
-			ttl:
-				process.env.CACHE_TTL &&
-				Number.isFinite(Number(process.env.CACHE_TTL))
-					? Number(process.env.CACHE_TTL)
-					: 60,
+			ttl: cacheTtl,
+			/*
+			 * For anonymous storefront reads that no write invalidates - the public product
+			 * listing and the slug lookup in front of the product page. The value is how long a
+			 * product can stay listed past its sellable window, or show an edit late, so keep it
+			 * short. Capped by `ttl`, so `CACHE_TTL=0` still switches every cache off.
+			 */
+			publicTtl: Math.min(
+				cacheTtl,
+				readSeconds(process.env.CACHE_PUBLIC_TTL, 30),
+			),
+			/*
+			 * How long a shared cache (CDN, reverse proxy) may serve an anonymous catalog
+			 * response without asking - `s-maxage` of `publicCacheControl`, which also allows
+			 * twice as long stale while it revalidates. It stacks on `publicTtl`: a response
+			 * can be built from a server cache entry that is already that old. Capped by `ttl`,
+			 * so `CACHE_TTL=0` drops the header too.
+			 */
+			httpTtl: Math.min(
+				cacheTtl,
+				readSeconds(process.env.CACHE_HTTP_TTL, 30),
+			),
+			/*
+			 * For a page every write it shows already cleans - the product and article pages
+			 * (`public-read`) and the public category listing.
+			 * Longer than `ttl` on purpose: no edit waits on it, so it only decides how often an
+			 * unchanged page is rebuilt, which on a large catalog's long tail is most of the
+			 * misses. What no write announces caps it per entry instead (`ttlCap` on
+			 * `CacheProvider.getJson`). `CACHE_TTL=0` still switches it off.
+			 */
+			pageTtl:
+				cacheTtl === 0
+					? 0
+					: readSeconds(process.env.CACHE_PAGE_TTL, 21600),
 		},
 		/*
 		 * Each `level*` array is the set of levels one destination accepts; an empty array

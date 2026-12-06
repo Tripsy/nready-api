@@ -168,6 +168,14 @@ const ENTITY_TABLE_NAME = 'product';
 @Index('IDX_product_discontinued_at', ['discontinued_at'], {
 	where: 'discontinued_at IS NOT NULL AND deleted_at IS NULL',
 })
+/*
+ * The storefront listing's default order (`created_at`, newest first). With it the page plan walks
+ * the index and stops once it has its rows; without it every page sorts the whole sellable catalog
+ * - measured at 48k products, 15 ms against 0.25 ms. `id` is the tie-breaker the query orders by in
+ * the same direction, so one index serves ascending and descending alike. Not partial on
+ * `deleted_at` - see `database.md` §2.3.
+ */
+@Index('IDX_product_created_at_id', ['created_at', 'id'])
 export default class ProductEntity extends EntityAbstract {
 	static readonly NAME: string = ENTITY_TABLE_NAME;
 	static readonly HAS_CACHE: boolean = true;

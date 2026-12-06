@@ -7,13 +7,16 @@ import DiscountEntity, {
 	DiscountTypeEnum,
 } from '@/features/discount/discount.entity';
 import {
+	candidatesForLine,
 	computeOrderReductions,
 	computeReduction,
 	computeShippingReduction,
 	type DiscountLineContext,
 	evaluateConditions,
+	type MatchedTarget,
 	type OrderDiscountBasis,
 } from '@/features/discount/discount-resolution.service';
+import { DiscountTargetTypeEnum } from '@/features/discount/discount-target.entity';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import { mockId } from '@/tests/mocks/uuid.mock';
 
@@ -355,5 +358,77 @@ describe('computeShippingReduction', () => {
 		expect(computeShippingReduction(shippingDiscount(100), 20.66, 1)).toBe(
 			20.66,
 		);
+	});
+});
+
+describe('candidatesForLine', () => {
+	const productDiscount = makeDiscount({ id: mockId(10), value: 10 });
+	const categoryDiscount = makeDiscount({
+		id: mockId(11),
+		value: 15,
+		scope: DiscountScopeEnum.CATEGORY,
+	});
+	const discounts = new Map([
+		[productDiscount.id, productDiscount],
+		[categoryDiscount.id, categoryDiscount],
+	]);
+
+	// The basket's matched targets: one product line, one ancestor category of the other line
+	const targets: MatchedTarget[] = [
+		{
+			discount_id: productDiscount.id,
+			target_type: DiscountTargetTypeEnum.PRODUCT,
+			entity_id: mockId(1),
+		},
+		{
+			discount_id: categoryDiscount.id,
+			target_type: DiscountTargetTypeEnum.CATEGORY,
+			entity_id: mockId(30),
+		},
+		{
+			discount_id: categoryDiscount.id,
+			target_type: DiscountTargetTypeEnum.CATEGORY,
+			entity_id: mockId(31),
+		},
+	];
+
+	it('keeps only the discounts whose target names something on the line', () => {
+		const groups = new Map([
+			[DiscountTargetTypeEnum.VARIANT, [mockId(2)]],
+			[DiscountTargetTypeEnum.PRODUCT, [mockId(2)]],
+			[DiscountTargetTypeEnum.CATEGORY, [mockId(31), mockId(30)]],
+		]);
+
+		expect(candidatesForLine(groups, targets, discounts)).toEqual([
+			categoryDiscount,
+		]);
+	});
+
+	it('does not match an id under another target type', () => {
+		// The product discount names mockId(1) as a product, not as a variant
+		const groups = new Map([
+			[DiscountTargetTypeEnum.VARIANT, [mockId(1)]],
+			[DiscountTargetTypeEnum.PRODUCT, [mockId(3)]],
+		]);
+
+		expect(candidatesForLine(groups, targets, discounts)).toEqual([]);
+	});
+
+	it('lists a discount once however many of its targets match', () => {
+		const groups = new Map([
+			[DiscountTargetTypeEnum.PRODUCT, [mockId(1)]],
+			[DiscountTargetTypeEnum.CATEGORY, [mockId(30), mockId(31)]],
+		]);
+
+		expect(candidatesForLine(groups, targets, discounts)).toEqual([
+			productDiscount,
+			categoryDiscount,
+		]);
+	});
+
+	it('skips a target whose discount did not load', () => {
+		const groups = new Map([[DiscountTargetTypeEnum.PRODUCT, [mockId(1)]]]);
+
+		expect(candidatesForLine(groups, targets, new Map())).toEqual([]);
 	});
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
 	type DeepPartial,
 	type EntityManager,
@@ -8,6 +9,7 @@ import dataSource from '@/config/data-source.config';
 import { lang } from '@/config/message.setup';
 import { BadRequestError, CustomError } from '@/exceptions';
 import CategoryContentEntity from '@/features/category/category-content.entity';
+import ProductEntity from '@/features/product/product.entity';
 import ProductAttributeEntity from '@/features/product/product-attribute.entity';
 import ProductCategoryAttributeEntity, {
 	type ProductCategoryAttributeScope,
@@ -19,12 +21,15 @@ import ProductCategoryAttributeRepository, {
 	type DefinitionWithDepth,
 } from '@/features/product/product-category-attribute.repository';
 import type { ProductCategoryAttributeValidator } from '@/features/product/product-category-attribute.validator';
+import { productPageCacheService } from '@/features/product/product-page-cache.service';
 import ProductVariantAttributeEntity from '@/features/product/product-variant-attribute.entity';
 import { compareIds } from '@/helpers/id.helper';
 import { pickValuesFromObject } from '@/helpers/objects.helper';
+import { cacheProvider } from '@/providers/cache.provider';
 import RepositoryAbstract from '@/shared/abstracts/repository.abstract';
 import {
 	cleanEntityCache,
+	cleanEntityCacheBy,
 	cleanEntityCacheMany,
 } from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
@@ -92,6 +97,24 @@ export type ResolvedAttributeForm = {
 	[ProductCategoryAttributeScopeEnum.PRODUCT]: ProductCategoryAttributeEntity[];
 	[ProductCategoryAttributeScopeEnum.VARIANT]: ProductCategoryAttributeEntity[];
 };
+
+/**
+ * What a storefront read takes from a resolved definition: where its label sorts, and how its
+ * figure is quoted. Nothing worded - the label and option terms are read with the product's own
+ * rows - so a renamed term does not reach this projection, and only the definitions and the
+ * category tree they are inherited through can change it.
+ */
+export type DefinitionLayout = Pick<
+	ProductCategoryAttributeEntity,
+	'attribute_label_id' | 'scope' | 'sort_order' | 'unit' | 'suffix'
+>;
+
+/**
+ * The keyspace `resolveLayoutByLabel` caches under - `product_category_attribute:layout:<digest>`.
+ * Keyed by a set of categories rather than by any row, so no id-keyed clean reaches it: every
+ * definition write drops the whole group (`cleanLayoutCache`), as does a category move.
+ */
+const LAYOUT_CACHE_GROUP = 'layout';
 
 export class ProductCategoryAttributeService {
 	constructor(
@@ -221,7 +244,7 @@ export class ProductCategoryAttributeService {
 		data: ValidatorOutput<ProductCategoryAttributeValidator, 'create'>,
 	): Promise<ProductCategoryAttributeEntity> {
 		try {
-			return await dataSource.transaction(async (manager) => {
+			const created = await dataSource.transaction(async (manager) => {
 				const repository = manager.getRepository(
 					ProductCategoryAttributeEntity,
 				);
@@ -264,6 +287,12 @@ export class ProductCategoryAttributeService {
 
 				return saved;
 			});
+
+			// The new row has no id-keyed entry yet, but it joins every cached layout and
+			// product page of its category subtree
+			await this.cleanStorefrontCache([created.id]);
+
+			return created;
 		} catch (error) {
 			throw this.asConflict(error);
 		}
@@ -389,6 +418,7 @@ export class ProductCategoryAttributeService {
 		const saved = await this.repository.save(data);
 
 		await cleanEntityCache(ProductCategoryAttributeEntity, saved.id);
+		await this.cleanStorefrontCache([saved.id]);
 
 		return saved;
 	}
@@ -442,6 +472,7 @@ export class ProductCategoryAttributeService {
 			});
 
 		await cleanEntityCache(ProductCategoryAttributeEntity, updated.id);
+		await this.cleanStorefrontCache([updated.id]);
 
 		return updated;
 	}
@@ -584,6 +615,131 @@ export class ProductCategoryAttributeService {
 	}
 
 	/**
+	 * `resolveDefinitionsByLabel` for the storefront: the same resolution, cut down to
+	 * `DefinitionLayout` and cached, since a listing page, a product page and every facet filter
+	 * ask for it and the definitions change only when an editor saves one.
+	 *
+	 * Read paths only. A write checks its values against `resolveDefinitionsByLabel`, uncached:
+	 * a value accepted against a definition removed a moment ago is stored for good, while a
+	 * stale sort order or unit symbol lasts only until the clean below lands.
+	 *
+	 * Keyed by the sorted, deduplicated category set - the resolution is a function of the set,
+	 * not of any one category - and one entry holds both scopes. The number of entries is the
+	 * number of distinct sets the storefront asks about: one per product page's categories, one
+	 * per listing page's union. Invalidated by `cleanLayoutCache`, from every definition write and
+	 * from a category move (`category.hooks.ts`), with the default TTL behind that.
+	 */
+	public async resolveLayoutByLabel(
+		categoryIds: EntityId[],
+		scope: ProductCategoryAttributeScope,
+	): Promise<Map<EntityId, DefinitionLayout>> {
+		if (categoryIds.length === 0) {
+			return new Map();
+		}
+
+		const categorySet = [...new Set(categoryIds)].sort(compareIds);
+
+		const cacheGetResults = await cacheProvider.get(
+			cacheProvider.buildKey(
+				ProductCategoryAttributeEntity.NAME,
+				LAYOUT_CACHE_GROUP,
+				createHash('sha256')
+					.update(categorySet.join(','))
+					.digest('hex')
+					.slice(0, 32),
+			),
+			async (): Promise<DefinitionLayout[]> => {
+				const form = await this.resolveForm(categorySet);
+
+				return [
+					...form[ProductCategoryAttributeScopeEnum.PRODUCT],
+					...form[ProductCategoryAttributeScopeEnum.VARIANT],
+				].map((definition) => ({
+					attribute_label_id: definition.attribute_label_id,
+					scope: definition.scope,
+					sort_order: definition.sort_order,
+					unit: definition.unit,
+					suffix: definition.suffix,
+				}));
+			},
+		);
+
+		const layouts = cacheGetResults.data as DefinitionLayout[];
+
+		return new Map(
+			layouts
+				.filter((layout) => layout.scope === scope)
+				.map((layout) => [layout.attribute_label_id, layout]),
+		);
+	}
+
+	/** Drops every cached layout - see `resolveLayoutByLabel`. One pass over the keyspace. */
+	public async cleanLayoutCache(): Promise<void> {
+		await cleanEntityCacheBy(
+			ProductCategoryAttributeEntity,
+			LAYOUT_CACHE_GROUP,
+		);
+	}
+
+	/**
+	 * Everything the storefront derives from a set of definitions, dropped after a write to
+	 * them: every cached layout, then the product pages of each definition's category subtree.
+	 *
+	 * The product page (`product:<id>:<language>:public-read`) bakes each attribute's and
+	 * variant axis's `sort_order`, `unit` and `suffix` into its payload, and only a write to the
+	 * product itself would otherwise clear it. Applying the layout on top of the cached payload at
+	 * read time would avoid this, but means parsing the stored text on the hottest read.
+	 *
+	 * The layout goes first: a page rebuilt between the two cleans then reads the new layout, and
+	 * one already in flight with the old one is forgotten by the page clean.
+	 *
+	 * Resolved from the definition ids with no `deleted_at` filter on the definition, so the same
+	 * call serves a delete and a restore. The product ids are one indexed query, and the clean is
+	 * one pass over the `product` keyspace however many there are - a definition on a root
+	 * category reaches the whole catalog, which a definition edit is rare enough to afford.
+	 */
+	private async cleanStorefrontCache(
+		definitionIds: EntityId[],
+	): Promise<void> {
+		await this.cleanLayoutCache();
+
+		if (definitionIds.length === 0) {
+			return;
+		}
+
+		const rows: { product_id: EntityId }[] = await dataSource.query(
+			`SELECT DISTINCT link.product_id
+			FROM product_category_attribute definition
+			JOIN category_closure closure ON closure.id_ancestor = definition.category_id
+			JOIN product_category link ON link.category_id = closure.id_descendant
+			WHERE definition.id = ANY($1::uuid[]) AND link.deleted_at IS NULL`,
+			[definitionIds],
+		);
+
+		await cleanEntityCacheMany(
+			ProductEntity,
+			rows.map((row) => row.product_id),
+		);
+	}
+
+	/**
+	 * What a category move leaves stale on the storefront: the closure walk a layout is resolved
+	 * through changed with no definition written, so every cached layout goes, and so does the
+	 * product page of every product linked into the moved subtree - it baked the inherited
+	 * definitions' quoting and order in. Raised from `category.hooks.ts`, answered by
+	 * `product.bootstrap.ts`.
+	 *
+	 * `categoryIds` is the moved category and every descendant, so the links are matched
+	 * directly - no closure walk is needed on top.
+	 */
+	public async cleanCategoryStorefrontCache(
+		categoryIds: EntityId[],
+	): Promise<void> {
+		await this.cleanLayoutCache();
+		await productPageCacheService.forCategories(categoryIds);
+	}
+
+	/**
 	 * Reorders one category's definitions - the set a product's form is drawn from, in the order
 	 * it draws them.
 	 *
@@ -637,6 +793,7 @@ export class ProductCategoryAttributeService {
 		});
 
 		await cleanEntityCacheMany(ProductCategoryAttributeEntity, ids);
+		await this.cleanStorefrontCache(ids);
 	}
 
 	public findById(
@@ -684,10 +841,12 @@ export class ProductCategoryAttributeService {
 
 	public async delete(id: EntityId) {
 		await this.repository.createQuery().filterById(id).delete();
+		await this.cleanStorefrontCache([id]);
 	}
 
 	public async restore(id: EntityId) {
 		await this.repository.createQuery().filterById(id).restore();
+		await this.cleanStorefrontCache([id]);
 	}
 
 	public findByFilter(

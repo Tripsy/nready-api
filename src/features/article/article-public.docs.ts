@@ -74,7 +74,7 @@ export const docs: Record<
 				pagination: {
 					page: 1,
 					limit: 5,
-					total: 0,
+					has_more: false,
 				},
 				query: {
 					order_by: 'publish_at',

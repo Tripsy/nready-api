@@ -179,7 +179,7 @@ class CommentPublicController extends BaseController {
 		// The whole payload is built inside the loader, pagination included: it is what gets
 		// stored, so a cache hit and a miss return the same object rather than one assembled
 		// differently on each path.
-		const cacheGetResults = await this.cache.get(cacheKey, async () => {
+		const cacheGetResults = await this.cache.getJson(cacheKey, async () => {
 			const [entries, total] = await this.commentService.findPublic(data);
 
 			return {
@@ -204,10 +204,11 @@ class CommentPublicController extends BaseController {
 			};
 		});
 
+		// Spliced in as stored - see `CacheProvider.getJson`
 		res.locals.output.meta(cacheGetResults.isCached, 'isCached');
-		res.locals.output.data(cacheGetResults.data);
+		res.locals.output.json(cacheGetResults.json);
 
-		res.json(res.locals.output);
+		res.type('json').send(res.locals.output.serialize());
 	});
 }
 

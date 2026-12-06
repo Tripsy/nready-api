@@ -90,6 +90,9 @@ export const errorHandler = (
 
 	res.status(status);
 
+	// Overrides any `publicCacheControl` set before the throw - an error is never cacheable
+	res.set('Cache-Control', 'no-store');
+
 	const message = clientMessage(err, status);
 
 	if (res.locals?.output) {

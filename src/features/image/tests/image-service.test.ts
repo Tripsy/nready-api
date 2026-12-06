@@ -21,6 +21,10 @@ import type { ImageQuery } from '@/features/image/image.repository';
 import { ImageService } from '@/features/image/image.service';
 import type { ImageValidator } from '@/features/image/image.validator';
 import { ImageContentRepository } from '@/features/image/image-content.repository';
+import {
+	registerTargetImagesChangedHandler,
+	type TargetImagesChangedPayload,
+} from '@/shared/registries/target-image.registry';
 import { StorageDriverEnum } from '@/shared/types/storage.type';
 import {
 	createMockRepository,
@@ -113,6 +117,97 @@ describe('ImageService', () => {
 				}),
 			),
 		);
+	});
+
+	/*
+	 * A target caches its page with its images in it, so every write that changes what a target
+	 * shows tells it after the write lands. Content (alt text) is not among them.
+	 */
+	describe('announces the target', () => {
+		const entity = getImageEntityMock();
+		const target: TargetImagesChangedPayload = {
+			section: entity.section,
+			entityIds: [entity.entity_id],
+		};
+
+		const listen = () => {
+			const onChanged = jest.fn(
+				async (_payload: TargetImagesChangedPayload) => {},
+			);
+
+			registerTargetImagesChangedHandler('test', onChanged);
+
+			return onChanged;
+		};
+
+		afterEach(() => {
+			registerTargetImagesChangedHandler('test', null);
+		});
+
+		it('on create', async () => {
+			setupTransactionMock(mockImage.repository);
+			mockImage.repository.save.mockResolvedValue(entity);
+			jest.spyOn(ImageContentRepository, 'saveContent').mockResolvedValue(
+				undefined,
+			);
+			const onChanged = listen();
+
+			await serviceImage.create(imageOutputPayloads.create);
+
+			expect(onChanged).toHaveBeenCalledWith(target);
+		});
+
+		it('on a status change', async () => {
+			mockImage.repository.save.mockResolvedValue(entity);
+			const onChanged = listen();
+
+			await serviceImage.updateStatus(
+				{ ...entity, status: ImageStatusEnum.ACTIVE },
+				ImageStatusEnum.INACTIVE,
+			);
+
+			expect(onChanged).toHaveBeenCalledWith(target);
+		});
+
+		it('on a reorder', async () => {
+			setupTransactionMock(mockImage.repository);
+			mockImage.queryBuilder.getMany.mockResolvedValue([
+				{ ...entity, id: mockId(1) },
+			]);
+			const onChanged = listen();
+
+			await serviceImage.updateOrder(entity.section, entity.entity_id, [
+				{ id: mockId(1), sort_order: 1 },
+			]);
+
+			expect(onChanged).toHaveBeenCalledWith(target);
+		});
+
+		it('on delete', async () => {
+			mockImage.query.firstOrFail.mockResolvedValue(entity);
+			mockImage.query.delete.mockResolvedValue(1);
+			jest.spyOn(serviceImage, 'removeFiles').mockResolvedValue();
+			const onChanged = listen();
+
+			await serviceImage.delete(entity.id);
+
+			expect(onChanged).toHaveBeenCalledWith(target);
+		});
+
+		it('not on a content update', async () => {
+			setupTransactionMock(mockImage.repository);
+			jest.spyOn(ImageContentRepository, 'saveContent').mockResolvedValue(
+				undefined,
+			);
+			const onChanged = listen();
+
+			await serviceImage.updateDataWithContent(
+				entity,
+				imageOutputPayloads.update,
+			);
+
+			expect(onChanged).not.toHaveBeenCalled();
+		});
 	});
 
 	testServiceFindById<ImageEntity, ImageQuery>(mockImage.query, serviceImage);

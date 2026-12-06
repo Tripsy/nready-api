@@ -1,6 +1,7 @@
 import { expect, jest } from '@jest/globals';
 import { QueryFailedError } from 'typeorm';
 import dataSource from '@/config/data-source.config';
+import ProductEntity from '@/features/product/product.entity';
 import ProductAttributeEntity from '@/features/product/product-attribute.entity';
 import type ProductCategoryAttributeEntity from '@/features/product/product-category-attribute.entity';
 import {
@@ -18,6 +19,7 @@ import type {
 } from '@/features/product/product-category-attribute.repository';
 import { ProductCategoryAttributeService } from '@/features/product/product-category-attribute.service';
 import type { ProductCategoryAttributeValidator } from '@/features/product/product-category-attribute.validator';
+import { cacheProvider } from '@/providers/cache.provider';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import { MeasureUnitEnum } from '@/shared/types/measure-unit.type';
 import {
@@ -42,6 +44,10 @@ function echoSave(save: unknown): void {
 describe('ProductCategoryAttributeService', () => {
 	beforeEach(() => {
 		jest.restoreAllMocks();
+
+		// Every definition write resolves the product pages it leaves stale with a raw query;
+		// none by default, so the writes under test reach no database
+		jest.spyOn(dataSource, 'query').mockResolvedValue([]);
 	});
 
 	const mock = createMockRepository<
@@ -622,6 +628,171 @@ describe('ProductCategoryAttributeService', () => {
 			);
 
 			expect(byLabel.get(mockId(8))?.id).toBe(mockId(1));
+		});
+	});
+
+	/**
+	 * The storefront's cached projection. The mock cache answers every `get` with the loader, so
+	 * these assert on the key it is asked for and on what the loader builds.
+	 */
+	describe('resolveLayoutByLabel', () => {
+		function candidate(overrides: Partial<ProductCategoryAttributeEntity>) {
+			return {
+				definition: {
+					...getProductCategoryAttributeEntityMock(),
+					...overrides,
+				} as ProductCategoryAttributeEntity,
+				depth: 0,
+			};
+		}
+
+		it('answers an empty set without resolving or caching', async () => {
+			const get = jest.spyOn(cacheProvider, 'get');
+
+			const layout = await service.resolveLayoutByLabel(
+				[],
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
+
+			expect(layout.size).toBe(0);
+			expect(get).not.toHaveBeenCalled();
+			expect(repository.findForCategories).not.toHaveBeenCalled();
+		});
+
+		it('keeps only the layout columns of the requested scope', async () => {
+			repository.findForCategories.mockResolvedValue([
+				candidate({
+					id: mockId(1),
+					attribute_label_id: mockId(8),
+					scope: ProductCategoryAttributeScopeEnum.PRODUCT,
+					sort_order: 20,
+					unit: MeasureUnitEnum.MILLILITRE,
+					suffix: null,
+				}),
+				candidate({
+					id: mockId(2),
+					attribute_label_id: mockId(9),
+					scope: ProductCategoryAttributeScopeEnum.VARIANT,
+				}),
+			]);
+
+			const layout = await service.resolveLayoutByLabel(
+				[mockId(5)],
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
+
+			expect([...layout.values()]).toEqual([
+				{
+					attribute_label_id: mockId(8),
+					scope: ProductCategoryAttributeScopeEnum.PRODUCT,
+					sort_order: 20,
+					unit: MeasureUnitEnum.MILLILITRE,
+					suffix: null,
+				},
+			]);
+		});
+
+		it('keys by the category set, whatever its order or repeats', async () => {
+			const get = jest.spyOn(cacheProvider, 'get');
+
+			await service.resolveLayoutByLabel(
+				[mockId(6), mockId(5), mockId(6)],
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
+			await service.resolveLayoutByLabel(
+				[mockId(5), mockId(6)],
+				ProductCategoryAttributeScopeEnum.VARIANT,
+			);
+
+			const [first, second] = get.mock.calls.map((call) => call[0]);
+
+			expect(first).toContain(':layout:');
+			expect(second).toBe(first);
+		});
+
+		it.each([
+			['delete', () => service.delete(mockId(1))],
+			['restore', () => service.restore(mockId(1))],
+		])('drops every cached layout on %s', async (_name, write) => {
+			const deleteByPattern = jest.spyOn(
+				cacheProvider,
+				'deleteByPattern',
+			);
+
+			await write();
+
+			expect(deleteByPattern).toHaveBeenCalledWith(
+				expect.stringMatching(/product_category_attribute:layout\*$/),
+			);
+		});
+
+		/*
+		 * The product page bakes each definition's quoting and order into its cached payload,
+		 * so a definition write has to reach the pages of its category subtree too.
+		 */
+		it.each([
+			['delete', () => service.delete(mockId(1))],
+			['restore', () => service.restore(mockId(1))],
+		])(
+			'drops the product pages of the subtree on %s',
+			async (_name, write) => {
+				const query = jest
+					.spyOn(dataSource, 'query')
+					.mockResolvedValue([
+						{ product_id: mockId(20) },
+						{ product_id: mockId(21) },
+					]);
+				const deleteByIdents = jest.spyOn(
+					cacheProvider,
+					'deleteByIdents',
+				);
+
+				await write();
+
+				expect(query).toHaveBeenCalledWith(
+					expect.stringContaining('category_closure'),
+					[[mockId(1)]],
+				);
+				expect(deleteByIdents).toHaveBeenCalledWith(
+					ProductEntity.NAME,
+					[mockId(20), mockId(21)],
+				);
+			},
+		);
+
+		it('drops the layouts and the moved subtree product pages on a category move', async () => {
+			const query = jest
+				.spyOn(dataSource, 'query')
+				.mockResolvedValue([
+					{ product_id: mockId(20) },
+					{ product_id: mockId(21) },
+				]);
+			const deleteByPattern = jest.spyOn(
+				cacheProvider,
+				'deleteByPattern',
+			);
+			const deleteByIdents = jest.spyOn(cacheProvider, 'deleteByIdents');
+
+			await service.cleanCategoryStorefrontCache([mockId(5), mockId(6)]);
+
+			expect(deleteByPattern).toHaveBeenCalledWith(
+				expect.stringMatching(/product_category_attribute:layout\*$/),
+			);
+			expect(query).toHaveBeenCalledWith(expect.any(String), [
+				[mockId(5), mockId(6)],
+			]);
+			expect(deleteByIdents).toHaveBeenCalledWith(ProductEntity.NAME, [
+				mockId(20),
+				mockId(21),
+			]);
+		});
+
+		it('resolves nothing for an empty move', async () => {
+			const query = jest.spyOn(dataSource, 'query');
+
+			await service.cleanCategoryStorefrontCache([]);
+
+			expect(query).not.toHaveBeenCalled();
 		});
 	});
 

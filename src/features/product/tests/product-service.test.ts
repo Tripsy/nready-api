@@ -1,4 +1,5 @@
 import { expect, jest } from '@jest/globals';
+import dataSource from '@/config/data-source.config';
 import type ProductEntity from '@/features/product/product.entity';
 import {
 	ProductCompositionEnum,
@@ -14,7 +15,10 @@ import {
 } from '@/features/product/product.mock';
 import type { ProductQuery } from '@/features/product/product.repository';
 import { ProductService } from '@/features/product/product.service';
-import type { ProductValidator } from '@/features/product/product.validator';
+import {
+	OrderByEnum,
+	type ProductValidator,
+} from '@/features/product/product.validator';
 import { ProductAttributeRepository } from '@/features/product/product-attribute.repository';
 import { ProductAvailabilityRepository } from '@/features/product/product-availability.repository';
 import { ProductBundleRepository } from '@/features/product/product-bundle.repository';
@@ -33,7 +37,9 @@ import { ProductOptionRepository } from '@/features/product/product-option.repos
 import { ProductTagRepository } from '@/features/product/product-tag.repository';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
 import { ProductVariantRepository } from '@/features/product/product-variant.repository';
+import { vatRateService } from '@/features/vat-rate/vat-rate.service';
 import { cacheProvider } from '@/providers/cache.provider';
+import { OrderDirectionEnum } from '@/shared/abstracts/entity.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import { MeasureUnitEnum } from '@/shared/types/measure-unit.type';
 import {
@@ -59,6 +65,10 @@ function echoSave(save: unknown): void {
 describe('ProductService', () => {
 	beforeEach(() => {
 		jest.restoreAllMocks();
+
+		// A product write looks up the bundles composed of it (`ProductPageCacheService`); none
+		// by default, so the writes under test reach no database
+		jest.spyOn(dataSource, 'query').mockResolvedValue([]);
 	});
 
 	const mockProduct = createMockRepository<ProductEntity, ProductQuery>();
@@ -447,6 +457,40 @@ describe('ProductService', () => {
 
 			expect(cleans).toEqual([
 				`${cacheProvider.buildKey('product', entity.id.toString())}*`,
+			]);
+		});
+
+		// A bundle's page shows its components' labels and prices, read from their own rows
+		it('drops the pages of the bundles composed of the product', async () => {
+			const entity = getProductEntityMock();
+
+			transactionWith();
+
+			mockProduct.repository.save.mockResolvedValue(entity);
+
+			stubRelationWrites();
+			stubDefinitions();
+
+			const query = jest
+				.spyOn(dataSource, 'query')
+				.mockResolvedValue([
+					{ product_id: mockId(40) },
+					{ product_id: mockId(41) },
+				]);
+			const deleteByIdents = jest.spyOn(cacheProvider, 'deleteByIdents');
+
+			await service.updateDataWithContent(entity, {
+				id: entity.id,
+				availabilities: [],
+			} as never);
+
+			expect(query).toHaveBeenCalledWith(
+				expect.stringContaining('product_bundle_item'),
+				[[entity.id]],
+			);
+			expect(deleteByIdents).toHaveBeenCalledWith('product', [
+				mockId(40),
+				mockId(41),
 			]);
 		});
 
@@ -1175,6 +1219,123 @@ describe('ProductService', () => {
 		service,
 		productOutputPayloads.find,
 	);
+
+	/*
+	 * The page has to match `IDX_product_created_at_id` as a whole for the plan to stop at the
+	 * limit instead of sorting the sellable catalog, so the `id` tie-breaker follows the
+	 * requested direction rather than TypeORM's default ascending one.
+	 */
+	describe('findByFilterPublic ordering', () => {
+		function publicFind(
+			order_by: (typeof OrderByEnum)[keyof typeof OrderByEnum],
+			direction: (typeof OrderDirectionEnum)[keyof typeof OrderDirectionEnum],
+		) {
+			return { ...productOutputPayloads.publicFind, order_by, direction };
+		}
+
+		beforeEach(() => {
+			mockProduct.query.all.mockResolvedValue([] as never);
+			jest.spyOn(vatRateService, 'resolverFor').mockResolvedValue(
+				{} as never,
+			);
+		});
+
+		it.each([OrderDirectionEnum.ASC, OrderDirectionEnum.DESC])(
+			'breaks created_at ties by id, %s',
+			async (direction) => {
+				await service.findByFilterPublic(
+					publicFind(OrderByEnum.CREATED_AT, direction),
+				);
+
+				expect(mockProduct.query.orderBy.mock.calls).toEqual([
+					[OrderByEnum.CREATED_AT, direction],
+					[OrderByEnum.ID, direction],
+				]);
+			},
+		);
+
+		it('orders by id once when id is the requested order', async () => {
+			await service.findByFilterPublic(
+				publicFind(OrderByEnum.ID, OrderDirectionEnum.DESC),
+			);
+
+			expect(mockProduct.query.orderBy.mock.calls).toEqual([
+				[OrderByEnum.ID, OrderDirectionEnum.DESC],
+			]);
+		});
+	});
+
+	/**
+	 * The listing answers "is there another page" instead of a total: it reads one row past the
+	 * page and drops it before anything is attached, so the caller never sees it.
+	 */
+	describe('findByFilterPublic lookahead', () => {
+		const limit = productOutputPayloads.publicFind.limit;
+
+		function rows(count: number) {
+			return Array.from({ length: count }, (_, index) => ({
+				id: mockId(index + 1),
+			}));
+		}
+
+		beforeEach(() => {
+			jest.spyOn(vatRateService, 'resolverFor').mockResolvedValue(
+				{} as never,
+			);
+
+			// Private steps that would reach the database - passed through unchanged
+			const attachments = service as unknown as Record<
+				'attachVariants' | 'attachGrossPrices' | 'attachCoverImages',
+				(entries: unknown[]) => Promise<unknown[]>
+			>;
+
+			for (const name of [
+				'attachVariants',
+				'attachGrossPrices',
+				'attachCoverImages',
+			] as const) {
+				jest.spyOn(attachments, name).mockImplementation(
+					async (entries) => entries,
+				);
+			}
+		});
+
+		it('reads one row past the page and counts nothing', async () => {
+			mockProduct.query.all.mockResolvedValue([] as never);
+
+			await service.findByFilterPublic(productOutputPayloads.publicFind);
+
+			expect(
+				mockProduct.query.paginationWithLookahead,
+			).toHaveBeenCalledWith(
+				productOutputPayloads.publicFind.page,
+				limit,
+			);
+			expect(mockProduct.query.all).toHaveBeenCalledWith();
+		});
+
+		it('trims the extra row and reports more', async () => {
+			mockProduct.query.all.mockResolvedValue(rows(limit + 1) as never);
+
+			const [entries, hasMore] = await service.findByFilterPublic(
+				productOutputPayloads.publicFind,
+			);
+
+			expect(entries).toHaveLength(limit);
+			expect(hasMore).toBe(true);
+		});
+
+		it('reports no more on a short page', async () => {
+			mockProduct.query.all.mockResolvedValue(rows(limit) as never);
+
+			const [entries, hasMore] = await service.findByFilterPublic(
+				productOutputPayloads.publicFind,
+			);
+
+			expect(entries).toHaveLength(limit);
+			expect(hasMore).toBe(false);
+		});
+	});
 
 	testServiceDelete<ProductEntity, ProductQuery>(mockProduct.query, service);
 

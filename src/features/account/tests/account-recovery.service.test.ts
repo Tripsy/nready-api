@@ -52,37 +52,6 @@ describe('AccountRecoveryService', () => {
 		});
 	});
 
-	describe('removeAccountRecoveryForUser', () => {
-		it('should remove every row for the user by default', async () => {
-			await serviceAccountRecovery.removeAccountRecoveryForUser(
-				mockId(7),
-			);
-
-			expect(mockAccountRecovery.query.filterBy).toHaveBeenCalledWith(
-				'user_id',
-				mockId(7),
-			);
-			expect(mockAccountRecovery.query.filterBy).toHaveBeenCalledTimes(1);
-			expect(mockAccountRecovery.query.delete).toHaveBeenCalledWith(
-				false,
-				true,
-			);
-		});
-
-		it('should spare the redeemed row when `exceptId` is given', async () => {
-			await serviceAccountRecovery.removeAccountRecoveryForUser(
-				mockId(7),
-				mockId(42),
-			);
-
-			expect(mockAccountRecovery.query.filterBy).toHaveBeenCalledWith(
-				'id',
-				mockId(42),
-				'!=',
-			);
-		});
-	});
-
 	describe('setupRecovery', () => {
 		it('should persist a recovery row and return its ident and expiry', async () => {
 			const user = { id: mockId(7) };
@@ -154,12 +123,26 @@ describe('AccountRecoveryService', () => {
 				'user_id',
 				mockId(7),
 			);
+			expect(mockAccountRecovery.query.filterBy).toHaveBeenCalledTimes(1);
 
 			// (isSoftDelete: false, multiple: true) - recovery rows are throwaway, and
 			// leaving soft-deleted ones behind would keep spent idents queryable.
 			expect(mockAccountRecovery.query.delete).toHaveBeenCalledWith(
 				false,
 				true,
+			);
+		});
+
+		it('should spare the redeemed row when `exceptId` is given', async () => {
+			await serviceAccountRecovery.removeAccountRecoveryForUser(
+				mockId(7),
+				mockId(42),
+			);
+
+			expect(mockAccountRecovery.query.filterBy).toHaveBeenCalledWith(
+				'id',
+				mockId(42),
+				'!=',
 			);
 		});
 

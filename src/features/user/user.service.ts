@@ -9,6 +9,7 @@ import UserEntity, {
 	STATUS_TRANSITIONS,
 	type UserStatus,
 } from '@/features/user/user.entity';
+import { notifyUserChanged } from '@/features/user/user.hooks';
 import { getUserRepository } from '@/features/user/user.repository';
 import {
 	paramsUpdateList,
@@ -80,6 +81,11 @@ export class UserService {
 
 		await cleanEntityCache(UserEntity, saved.id);
 
+		// Only the columns another feature's cached page shows - see `user.hooks.ts`
+		if ('name' in data || 'email' in data) {
+			await notifyUserChanged({ ids: [saved.id] });
+		}
+
 		return saved;
 	}
 
@@ -136,10 +142,12 @@ export class UserService {
 
 	public async delete(id: EntityId) {
 		await this.repository.createQuery().filterById(id).delete();
+		await notifyUserChanged({ ids: [id] });
 	}
 
 	public async restore(id: EntityId) {
 		await this.repository.createQuery().filterById(id).restore();
+		await notifyUserChanged({ ids: [id] });
 	}
 
 	public findById(

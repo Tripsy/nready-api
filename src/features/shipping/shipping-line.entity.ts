@@ -29,10 +29,14 @@ const ENTITY_TABLE_NAME = 'shipping_line';
 	schema: 'public',
 	comment: 'What physically travels in one movement, by variant and quantity',
 })
-// One row per variant in a movement: sending the same thing twice is a quantity, not a second line
+/*
+ * One row per variant in a movement: sending the same thing twice is a quantity, not a second
+ * line. Not partial - lines are only ever hard-deleted (`ShippingService.writeLines` replaces
+ * them by `shipping_id`), so a `deleted_at IS NULL` predicate guards nothing and keeps that
+ * delete from using the index.
+ */
 @Index('IDX_shipping_line_unique', ['shipping_id', 'variant_id'], {
 	unique: true,
-	where: 'deleted_at IS NULL',
 })
 @Check(`(quantity > 0)`)
 export default class ShippingLineEntity extends EntityAbstract {

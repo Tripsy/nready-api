@@ -9,7 +9,68 @@ type CacheGetResults = {
 	data: CacheData | null;
 };
 
+type CacheGetJsonResults = {
+	isCached: boolean;
+	json: string;
+};
+
+/** What `set` writes to Redis - JSON text for objects, arrays and strings as they are. */
+type StoredData = string | number;
+
+/**
+ * An object rather than the bare promise so the rebuild can recognize its own map entry while the
+ * promise is still being created. Resolves to the data and its stored form, serialized once.
+ */
+type InFlightRebuild = {
+	promise?: Promise<{ data: CacheData; stored: StoredData | null }>;
+};
+
+/**
+ * One read-through. `fetched` marks the request that ran the fetch, the only one handed the
+ * original data; a hit or a follower has the stored form alone.
+ */
+type Loaded =
+	| { fetched: true; data: CacheData; stored: StoredData | null }
+	| { fetched: false; stored: StoredData | null };
+
+/**
+ * A Redis glob (`*`, `?`, `[...]`) as an anchored regular expression, so in-flight keys can be
+ * matched with the same pattern `deleteByPattern` hands to `SCAN ... MATCH`.
+ */
+function globToRegExp(pattern: string): RegExp {
+	let source = '';
+
+	for (const char of pattern) {
+		if (char === '*') {
+			source += '.*';
+		} else if (char === '?') {
+			source += '.';
+		} else if (char === '[' || char === ']') {
+			source += char;
+		} else {
+			source += char.replace(/[.+^${}()|\\]/g, '\\$&');
+		}
+	}
+
+	return new RegExp(`^${source}$`);
+}
+
 export class CacheProvider {
+	/**
+	 * Rebuilds running in this process, by key. When a hot entry expires under load, every
+	 * request in flight misses at once; without this each one runs the full fetch (the public
+	 * product listing is 5-6 queries) and the burst can queue the process past recovery. With
+	 * it, the first miss per key fetches and the rest await that same promise.
+	 *
+	 * Per process on purpose: N processes rebuild a key at most N times, which is cheap, and a
+	 * Redis lock would add a round trip to every miss plus a lock to lose on a crash.
+	 *
+	 * Every invalidation drops the matching entries (`forgetInFlight`), so a read arriving after
+	 * a write starts its own fetch instead of joining one that began before it and would answer
+	 * with the pre-write data.
+	 */
+	private readonly inFlight = new Map<string, InFlightRebuild>();
+
 	constructor(private readonly cache: Redis) {}
 
 	/**
@@ -28,7 +89,7 @@ export class CacheProvider {
 		return ttl === undefined ? Configuration.get('cache.ttl') : ttl;
 	}
 
-	formatInputData(data: CacheData): string | number {
+	formatInputData(data: CacheData): StoredData {
 		if (typeof data === 'number') {
 			return data;
 		}
@@ -91,24 +152,86 @@ export class CacheProvider {
 		}
 	}
 
+	/**
+	 * Reads `key`, or builds it with `fetchFunction` and stores it for `ttl` seconds. Concurrent
+	 * misses on one key share a single rebuild - see `inFlight`.
+	 */
 	async get(
 		key: string,
 		fetchFunction: () => Promise<CacheData>,
 		ttl?: number,
 	): Promise<CacheGetResults> {
-		const results: CacheGetResults = {
-			isCached: false,
-			data: null,
-		};
-
 		const resolvedTtl = this.determineTtl(ttl);
 
 		if (resolvedTtl === 0) {
-			results.data = await fetchFunction();
-
-			return results;
+			return { isCached: false, data: await fetchFunction() };
 		}
 
+		const loaded = await this.load(key, fetchFunction, resolvedTtl);
+
+		if (loaded.fetched) {
+			return { isCached: false, data: loaded.data };
+		}
+
+		/*
+		 * A hit, or a follower of someone else's rebuild: parsed from the stored form, so no
+		 * two responses share one mutable object.
+		 */
+		return {
+			isCached: true,
+			data:
+				loaded.stored === null
+					? null
+					: this.formatOutputData(loaded.stored),
+		};
+	}
+
+	/**
+	 * `get` for a payload that goes straight into a response: answers the JSON text itself, so a
+	 * hit is never parsed only for `res.json` to serialize it back - on the cached product
+	 * listing that round trip was ~5% of busy CPU. Pair it with `OutputWrapper.json()`.
+	 *
+	 * `fetchFunction` has to return an object or an array (or null): the text is what `set` stores
+	 * for those, and a bare string would come back unquoted. Shares keys and rebuilds with `get`.
+	 *
+	 * `ttlCap` answers a moment the entry must not outlive - a change that will land with no write
+	 * to clean it, such as a VAT rate dated ahead. Asked on a miss only, alongside the fetch, so a
+	 * hit pays nothing for it; `null` leaves `ttl` as is.
+	 */
+	async getJson(
+		key: string,
+		fetchFunction: () => Promise<object | null>,
+		ttl?: number,
+		ttlCap?: () => Promise<Date | null>,
+	): Promise<CacheGetJsonResults> {
+		const resolvedTtl = this.determineTtl(ttl);
+
+		if (resolvedTtl === 0) {
+			return {
+				isCached: false,
+				json: JSON.stringify(await fetchFunction()),
+			};
+		}
+
+		const loaded = await this.load(key, fetchFunction, resolvedTtl, ttlCap);
+
+		return {
+			isCached: !loaded.fetched,
+			json: loaded.stored === null ? 'null' : String(loaded.stored),
+		};
+	}
+
+	/**
+	 * The read-through both `get` and `getJson` stand on. A hit answers the stored text; a miss
+	 * joins the rebuild in flight for the key or starts one, and only the request that started
+	 * it is told `fetched` and handed the original data.
+	 */
+	private async load(
+		key: string,
+		fetchFunction: () => Promise<CacheData>,
+		ttl: number,
+		ttlCap?: () => Promise<Date | null>,
+	): Promise<Loaded> {
 		let cachedData: string | null = null;
 
 		try {
@@ -121,17 +244,84 @@ export class CacheProvider {
 		}
 
 		if (cachedData) {
-			results.isCached = true;
-			results.data = this.formatOutputData(cachedData);
-
-			return results;
+			return { fetched: false, stored: cachedData };
 		}
 
-		results.data = await fetchFunction();
+		/*
+		 * Checked and registered with no `await` in between, so of the requests that missed
+		 * together exactly one becomes the leader.
+		 */
+		const pending = this.inFlight.get(key);
 
-		await this.set(key, results.data, resolvedTtl);
+		if (pending?.promise) {
+			/*
+			 * A failed rebuild fails its followers too - retrying each on its own would bring
+			 * the burst straight back.
+			 */
+			const { stored } = await pending.promise;
 
-		return results;
+			return { fetched: false, stored };
+		}
+
+		const rebuild: InFlightRebuild = {};
+
+		rebuild.promise = (async () => {
+			const [data, capAt] = await Promise.all([
+				fetchFunction(),
+				ttlCap ? ttlCap() : Promise.resolve(null),
+			]);
+			const stored = data === null ? null : this.formatInputData(data);
+
+			/*
+			 * Stored only while still registered: an invalidation that landed during the
+			 * fetch dropped it, and writing now would put the pre-write data back under a key
+			 * the writer just cleared.
+			 */
+			if (stored !== null && this.inFlight.get(key) === rebuild) {
+				await this.write(key, stored, this.capTtl(ttl, capAt));
+			}
+
+			return { data, stored };
+		})();
+
+		this.inFlight.set(key, rebuild);
+
+		try {
+			const { data, stored } = await rebuild.promise;
+
+			return { fetched: true, data, stored };
+		} finally {
+			// Only its own entry - an invalidation may have dropped it and a newer rebuild taken the key
+			if (this.inFlight.get(key) === rebuild) {
+				this.inFlight.delete(key);
+			}
+		}
+	}
+
+	/**
+	 * `ttl`, shortened so the entry expires by `capAt`. A moment already past keeps one second
+	 * rather than writing nothing: the caller asked for the entry, and the next miss re-reads it.
+	 */
+	private capTtl(ttl: number, capAt: Date | null): number {
+		if (!capAt) {
+			return ttl;
+		}
+
+		const untilCap = Math.ceil((capAt.getTime() - Date.now()) / 1000);
+
+		return Math.min(ttl, Math.max(1, untilCap));
+	}
+
+	/**
+	 * Drops the in-flight rebuilds an invalidation covers. The rebuild itself keeps running for
+	 * whoever already awaits it; only later readers are kept off it.
+	 */
+	private forgetInFlight(matches: (key: string) => boolean): void {
+		for (const key of this.inFlight.keys()) {
+			if (matches(key)) {
+				this.inFlight.delete(key);
+			}
+		}
 	}
 
 	async set(key: string, data: CacheData, ttl?: number) {
@@ -139,25 +329,27 @@ export class CacheProvider {
 
 		/*
 		 * Redis rejects `EX 0` outright ("ERR invalid expire time in 'set' command"), and the
-		 * catch below would turn that into a silent no-op with only a log line. A resolved TTL
-		 * of 0 means caching is switched off - `get()` already reads it that way - so skip the
-		 * write rather than issue one that cannot succeed. `CACHE_TTL=0` is the supported way to
-		 * turn caching off for an environment, which is why the setting keeps an explicit 0
+		 * catch in `write` would turn that into a silent no-op with only a log line. A resolved
+		 * TTL of 0 means caching is switched off - `get()` already reads it that way - so skip
+		 * the write rather than issue one that cannot succeed. `CACHE_TTL=0` is the supported way
+		 * to turn caching off for an environment, which is why the setting keeps an explicit 0
 		 * rather than falling back.
 		 */
-		if (resolvedTtl <= 0) {
+		if (resolvedTtl <= 0 || data === null) {
 			return;
 		}
 
+		await this.write(key, this.formatInputData(data), resolvedTtl);
+	}
+
+	/** Stores already-serialized data; `ttl` is resolved and positive. */
+	private async write(
+		key: string,
+		stored: string | number,
+		ttl: number,
+	): Promise<void> {
 		try {
-			if (data !== null) {
-				await this.cache.set(
-					key,
-					this.formatInputData(data),
-					'EX',
-					resolvedTtl,
-				);
-			}
+			await this.cache.set(key, stored, 'EX', ttl);
 		} catch (error) {
 			getSystemLogger().error(
 				error,
@@ -167,6 +359,8 @@ export class CacheProvider {
 	}
 
 	async delete(key: string): Promise<void> {
+		this.forgetInFlight((candidate) => candidate === key);
+
 		try {
 			await this.cache.del(key);
 		} catch (error) {
@@ -184,6 +378,10 @@ export class CacheProvider {
 	 * ex: pattern = user:* > user:1, user:2
 	 */
 	async deleteByPattern(pattern: string): Promise<void> {
+		const matcher = globToRegExp(pattern);
+
+		this.forgetInFlight((key) => matcher.test(key));
+
 		try {
 			let cursor = '0';
 
@@ -236,6 +434,19 @@ export class CacheProvider {
 		const wanted = new Set(idents);
 		const prefix = `${this.buildKey(namespace)}:`;
 
+		const coversKey = (key: string): boolean => {
+			if (!key.startsWith(prefix)) {
+				return false;
+			}
+
+			const rest = key.slice(prefix.length);
+			const boundary = rest.indexOf(':');
+
+			return wanted.has(boundary === -1 ? rest : rest.slice(0, boundary));
+		};
+
+		this.forgetInFlight(coversKey);
+
 		try {
 			let cursor = '0';
 
@@ -249,14 +460,7 @@ export class CacheProvider {
 				);
 				cursor = nextCursor;
 
-				const matched = keys.filter((key) => {
-					const rest = key.slice(prefix.length);
-					const boundary = rest.indexOf(':');
-
-					return wanted.has(
-						boundary === -1 ? rest : rest.slice(0, boundary),
-					);
-				});
+				const matched = keys.filter(coversKey);
 
 				if (matched.length > 0) {
 					const pipeline = this.cache.pipeline();
@@ -297,6 +501,17 @@ class MockCacheProvider extends CacheProvider {
 		return {
 			isCached: false,
 			data,
+		};
+	}
+
+	async getJson(
+		_key: string,
+		fetchFunction: () => Promise<object | null>,
+		_ttl?: number,
+	): Promise<CacheGetJsonResults> {
+		return {
+			isCached: false,
+			json: JSON.stringify(await fetchFunction()),
 		};
 	}
 

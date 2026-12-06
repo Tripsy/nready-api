@@ -20,7 +20,12 @@ const dataSource = new DataSource({
 		buildSrcPath(`features/**/*.subscriber.${filesExtension}`),
 		buildSrcPath(`shared/subscribers/*.subscriber.${filesExtension}`),
 	],
-	poolSize: 10,
+	/*
+	 * Connections per process. Every API replica and the scheduler hold their own pool, so
+	 * processes x poolSize must stay under Postgres `max_connections` (100 by default) - lower
+	 * this as replicas grow, or put PgBouncer in front.
+	 */
+	poolSize: parseInt(process.env.DB_POOL_SIZE || '10', 10),
 });
 
 export default dataSource;

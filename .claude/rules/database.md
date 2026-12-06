@@ -89,8 +89,19 @@ Two things to know before reintroducing one:
   chosen outright, the predicate having turned selective. Reach for a purge before an index, and
   if you do add one, add it to that one table on measurement rather than as a default.
 
+The reverse predicate is a different index: `(id) WHERE deleted_at IS NOT NULL` holds only the
+deleted rows, so a hot query can **anti-join** against it (`NOT EXISTS ... deleted_at IS NOT NULL`)
+instead of inner-joining every live row - `IDX_order_deleted`, read by
+`StockReservationService.sumReserved`, where the inner join merge-walked the whole `order` primary
+key (5,892 buffers -> 20). Add one only for a hot join on measurement, like any other.
+
 What *does* need an index is the parent key of any table whose `sync*` reads with `withDeleted`,
-and it must be **non-partial** - see §3.1 and `1789600000000-product-sync-read-indexes.ts`.
+and it must be **non-partial** - see §3.1 and `1789600000000-product-sync-read-indexes.ts`. The
+same goes for a key a hard delete filters on: a `deleted_at IS NULL` index matches neither, so the
+statement scans the table on every call - `1796530000000-checkout-full-indexes.ts` made
+`operational_record` (read `withDeleted`) and `shipping_line` (replaced by hard delete) full for
+that reason. `migration:generate` does not compare an index's `where`, so changing one is a
+hand-written migration.
 
 ## 3. Repository & Query Layer
 
@@ -277,6 +288,42 @@ Rules that follow:
   The second shape is unreachable by every helper above and has silently outlived its writes.
 - **A cached read with no invalidation is a bug**, not a TTL policy. If an entity is cached, some
   write path owns dropping it.
+- **The one exception: anonymous storefront reads held for `cache.publicTtl`** (`CACHE_PUBLIC_TTL`,
+  30s, capped by `CACHE_TTL`) - the public product listing (`product:public-list:<language>:<digest>`),
+  the public article listing (`article:public-list:<language>:<digest>`) and the slug lookup in
+  front of the product page (`product:public-ref:<language>:<slug>`). A listing page is built
+  from many rows of other features (variants, prices, authors, categories, images), so no write
+  knows which pages it changed, and the sellable window and `publish_at` move with the clock
+  rather than with a write.
+  The TTL *is* the staleness accepted, so keep it short; the id-keyed `public-read` payload behind
+  the lookup is still invalidated normally. Don't extend the exception to anything per-user or
+  admin-facing.
+- **A cached payload that joins another feature's rows is that feature's write to clean too.**
+  The product and article `public-read` pages are stored as built, so a renamed term, category or
+  brand leaves them stale with none of their own rows written. The owning feature announces the
+  change after commit from its `<feature>.hooks.ts` - `notifyTermChanged`, `notifyBrandChanged`,
+  `notifyCategoryChanged` (a broadcast: `product` and `article` both answer), `notifyCategoryMoved`
+  - and the reader resolves the ids it cached and drops them with one `cleanEntityCacheMany`
+  (`ProductPageCacheService`, `ArticleService.cleanPagesForCategories`). A product write drops the
+  pages of the bundles composed of it, which show its label and prices. A new join into a cached
+  page needs the same: a notification from the joined feature, an answer from the reader.
+  The rest of what the pages join is covered the same way: `notifyUserChanged` (a broadcast -
+  the article author, every comment thread's commenters; raised only when a write carries
+  `name` or `email`), `notifyVatRateChanged` (gross prices - `product` drops its whole keyspace)
+  and, for images, `notifyTargetImagesChanged` in `target-image.registry.ts`: `image` is
+  optional, so the slot sits in the registry and each target answers for its own sections.
+- **A VAT row dated ahead takes over at the start of its day with no write**, so nothing announces
+  it. A cached gross price stays right across that boundary only through its TTL, so an entry
+  carrying one is capped at `vatRateService.nextChangeAt()` - the `ttlCap` argument of
+  `CacheProvider.getJson`, asked on a miss only.
+- **A page every write it shows cleans may be kept for `cache.pageTtl`** (`CACHE_PAGE_TTL`, 6 h) -
+  the product and article `public-read` pages (the article's publish window and visibility are
+  read fresh in front of it, by `resolvePublicRef`), and the public category listing
+  (`category:public-list:<language>:<digest>`), which `CategoryService.cleanPublicList` drops
+  whole after every category write - `create` included, since a new row belongs on cached pages.
+  It decides only how often an unchanged page is rebuilt, which on a large catalog's long tail is
+  most of the misses. Before giving another payload that TTL,
+  check every row it joins has a write that cleans it; anything time-driven needs a `ttlCap`.
 
 ## 7. Query Logging
 

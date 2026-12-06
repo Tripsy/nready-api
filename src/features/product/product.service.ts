@@ -22,10 +22,11 @@ import ProductEntity, {
 	WORKFLOW_TRANSITIONS,
 } from '@/features/product/product.entity';
 import { getProductRepository } from '@/features/product/product.repository';
-import type {
-	ProductAttributeType,
-	ProductBundleItemType,
-	ProductValidator,
+import {
+	OrderByEnum,
+	type ProductAttributeType,
+	type ProductBundleItemType,
+	type ProductValidator,
 } from '@/features/product/product.validator';
 import ProductAttributeEntity from '@/features/product/product-attribute.entity';
 import ProductAttributeRepository, {
@@ -52,6 +53,7 @@ import { SLUG_UNIQUE_INDEX } from '@/features/product/product-content.entity';
 import ProductContentRepository from '@/features/product/product-content.repository';
 import ProductOptionRepository from '@/features/product/product-option.repository';
 import ProductOptionGroupEntity from '@/features/product/product-option-group.entity';
+import { productPageCacheService } from '@/features/product/product-page-cache.service';
 import ProductTagRepository from '@/features/product/product-tag.repository';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
 import ProductVariantRepository, {
@@ -443,6 +445,7 @@ export class ProductService {
 		const saved = await this.repository.save(data);
 
 		await cleanEntityCache(ProductEntity, saved.id);
+		await productPageCacheService.forBundlesOf([saved.id]);
 
 		return saved;
 	}
@@ -497,6 +500,9 @@ export class ProductService {
 		 * the cache from a snapshot about to be superseded.
 		 */
 		await cleanEntityCache(ProductEntity, updatedEntry.id);
+
+		// A bundle's page shows this product's label and prices as one of its components
+		await productPageCacheService.forBundlesOf([updatedEntry.id]);
 
 		return updatedEntry;
 	}
@@ -1024,10 +1030,12 @@ export class ProductService {
 
 	public async delete(id: EntityId) {
 		await this.repository.createQuery().filterById(id).delete();
+		await productPageCacheService.forBundlesOf([id]);
 	}
 
 	public async restore(id: EntityId) {
 		await this.repository.createQuery().filterById(id).restore();
+		await productPageCacheService.forBundlesOf([id]);
 	}
 
 	public findById(
@@ -1071,13 +1079,23 @@ export class ProductService {
 	 * and attributes are five independent to-many relations, and joining them together
 	 * multiplies into their product - four variants against three option groups against six
 	 * attributes is seventy-two rows for one product, every column repeated in each.
+	 *
+	 * `storefront` reads only what the public page builds from. Variants and attributes are
+	 * reloaded there in their own projected, named shape (`attachVariants`,
+	 * `attachPublicAttributes`), so the full rows would be hydrated only to be thrown away, and a
+	 * `simple` product holds no bundle rows - `saveComposition` clears them when a bundle is
+	 * unmade. That is two to four statements fewer on a page miss, which on a large catalog is
+	 * most of what the product page costs.
 	 */
 	private async attachBranches(
 		entry: ProductEntity,
-		options: { withDeleted: boolean },
+		options: { withDeleted: boolean; storefront?: boolean },
 	): Promise<ProductEntity> {
 		const product_id = entry.id;
 		const withDeleted = options.withDeleted;
+		const storefront = options.storefront ?? false;
+		const withComposition =
+			!storefront || entry.composition === ProductCompositionEnum.BUNDLE;
 
 		const [
 			variants,
@@ -1087,16 +1105,20 @@ export class ProductService {
 			bundleGroups,
 			bundleItems,
 		] = await Promise.all([
-			dataSource.getRepository(ProductVariantEntity).find({
-				where: { product_id },
-				relations: { prices: true, attributes: true },
-				order: { position: 'ASC', id: 'ASC' },
-				withDeleted,
-			}),
-			ProductAttributeRepository.find({
-				where: { product_id },
-				withDeleted,
-			}),
+			storefront
+				? Promise.resolve([])
+				: dataSource.getRepository(ProductVariantEntity).find({
+						where: { product_id },
+						relations: { prices: true, attributes: true },
+						order: { position: 'ASC', id: 'ASC' },
+						withDeleted,
+					}),
+			storefront
+				? Promise.resolve([])
+				: ProductAttributeRepository.find({
+						where: { product_id },
+						withDeleted,
+					}),
 			dataSource.getRepository(ProductAvailabilityEntity).find({
 				where: { product_id },
 				order: { day_of_week: 'ASC', starts_at: 'ASC' },
@@ -1144,20 +1166,24 @@ export class ProductService {
 			 * the shape the payload takes too. A component names its group by `group_id`, and the
 			 * label term rides along so the editor can draw the prompt without a second read.
 			 */
-			dataSource.getRepository(ProductBundleGroupEntity).find({
-				where: { product_id },
-				relations: { label: { contents: true } },
-				order: { position: 'ASC', id: 'ASC' },
-			}),
-			dataSource.getRepository(ProductBundleItemEntity).find({
-				where: { product_id },
-				relations: { prices: true },
-				order: {
-					position: 'ASC',
-					id: 'ASC',
-					prices: { currency: 'ASC' },
-				},
-			}),
+			withComposition
+				? dataSource.getRepository(ProductBundleGroupEntity).find({
+						where: { product_id },
+						relations: { label: { contents: true } },
+						order: { position: 'ASC', id: 'ASC' },
+					})
+				: Promise.resolve([]),
+			withComposition
+				? dataSource.getRepository(ProductBundleItemEntity).find({
+						where: { product_id },
+						relations: { prices: true },
+						order: {
+							position: 'ASC',
+							id: 'ASC',
+							prices: { currency: 'ASC' },
+						},
+					})
+				: Promise.resolve([]),
 		]);
 
 		entry.variants = variants;
@@ -1421,12 +1447,11 @@ export class ProductService {
 			),
 		];
 
-		const definitions = categoryIds.length
-			? await productCategoryAttributeService.resolveDefinitionsByLabel(
-					categoryIds,
-					ProductCategoryAttributeScopeEnum.VARIANT,
-				)
-			: new Map<EntityId, ProductCategoryAttributeEntity>();
+		const definitions =
+			await productCategoryAttributeService.resolveLayoutByLabel(
+				categoryIds,
+				ProductCategoryAttributeScopeEnum.VARIANT,
+			);
 
 		const sortOrderOf = (label_id: EntityId): number =>
 			definitions.get(label_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
@@ -1679,8 +1704,9 @@ export class ProductService {
 	 * Replaces the product's own attribute rows with the named, ordered set a spec table is drawn
 	 * from.
 	 *
-	 * `attachBranches` already loaded them, but for the dashboard: bare ids, because an editor
-	 * resolves its wording through the `resolve` endpoint it drew the form from. A visitor has no
+	 * The dashboard's read (`attachBranches`) carries them as bare ids, because an editor resolves
+	 * their wording through the `resolve` endpoint it drew the form from; the storefront read
+	 * skips that load and takes this one instead. A visitor has no
 	 * such form, so `attribute_label` and `attribute_value` are joined through `term_content` here
 	 * - the same treatment `attachVariants` gives an axis, for the same reason.
 	 *
@@ -1746,12 +1772,11 @@ export class ProductService {
 			...new Set(entry.categories?.map((link) => link.category_id) ?? []),
 		];
 
-		const definitions = categoryIds.length
-			? await productCategoryAttributeService.resolveDefinitionsByLabel(
-					categoryIds,
-					ProductCategoryAttributeScopeEnum.PRODUCT,
-				)
-			: new Map<EntityId, ProductCategoryAttributeEntity>();
+		const definitions =
+			await productCategoryAttributeService.resolveLayoutByLabel(
+				categoryIds,
+				ProductCategoryAttributeScopeEnum.PRODUCT,
+			);
 
 		const sortOrderOf = (label_id: EntityId): number =>
 			definitions.get(label_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
@@ -1871,6 +1896,14 @@ export class ProductService {
 				'product.created_at',
 				'product.updated_at',
 
+				/*
+				 * Every join below is a plain `join`, so this list is the whole of what the page
+				 * carries from it. `joinAndSelect` would select each joined row entire and override
+				 * the columns named here - status, sort order, timestamps and soft-delete columns
+				 * on a route with no policy, and in a cached payload no status change cleans.
+				 * Each joined alias names its primary key, which TypeORM needs to map the rows.
+				 */
+				'content.id',
 				'content.language',
 				'content.slug',
 				'content.label',
@@ -1879,7 +1912,10 @@ export class ProductService {
 
 				'brand.id',
 				'brand.name',
+				// The page links the brand; without the slug it cannot build the href
+				'brand.slug',
 
+				'category.id',
 				'category.category_id',
 				'category_row.id',
 				'category_content.id',
@@ -1887,6 +1923,7 @@ export class ProductService {
 				'category_content.label',
 				'category_content.slug',
 
+				'tag.id',
 				'tag.tag_id',
 				'tag_row.id',
 				'tag_content.id',
@@ -1894,25 +1931,25 @@ export class ProductService {
 				'tag_content.value',
 			])
 			.filterById(id)
-			.joinAndSelect(
+			.join(
 				'product.contents',
 				'content',
 				'INNER',
 				'content.language = :language',
 				{ language },
 			)
-			.joinAndSelect('product.brand', 'brand', 'LEFT')
-			.joinAndSelect('product.categories', 'category', 'LEFT')
-			.joinAndSelect('category.category', 'category_row', 'LEFT')
-			.joinAndSelect(
+			.join('product.brand', 'brand', 'LEFT')
+			.join('product.categories', 'category', 'LEFT')
+			.join('category.category', 'category_row', 'LEFT')
+			.join(
 				'category_row.contents',
 				'category_content',
 				'LEFT',
 				'category_content.language = :language',
 			)
-			.joinAndSelect('product.tags', 'tag', 'LEFT')
-			.joinAndSelect('tag.tag', 'tag_row', 'LEFT')
-			.joinAndSelect(
+			.join('product.tags', 'tag', 'LEFT')
+			.join('tag.tag', 'tag_row', 'LEFT')
+			.join(
 				'tag_row.contents',
 				'tag_content',
 				'LEFT',
@@ -1920,10 +1957,14 @@ export class ProductService {
 			)
 			.firstOrFail();
 
-		await this.attachBranches(entry, { withDeleted: false });
+		await this.attachBranches(entry, {
+			withDeleted: false,
+			storefront: true,
+		});
 
 		/*
-		 * The variants `attachBranches` loaded are replaced by the projected, named set.
+		 * The variants come from `attachVariants` alone - `attachBranches` skips them on the
+		 * storefront read rather than loading the dashboard's rows.
 		 *
 		 * Two reasons, both of which apply only here. A branch read for the dashboard carries
 		 * `cost_price` and `min_price` - what the product costs to buy and the floor a discount may
@@ -1965,7 +2006,23 @@ export class ProductService {
 			entryWithOptions,
 		]);
 
-		return await this.attachPublicGalleries(entryWithCover);
+		const entryWithGalleries =
+			await this.attachPublicGalleries(entryWithCover);
+
+		/*
+		 * The one branch `attachBranches` leaves as loaded: the availability windows, read for
+		 * the dashboard as whole rows. A storefront needs only when each window is open.
+		 */
+		return {
+			...entryWithGalleries,
+			availabilities: (entryWithGalleries.availabilities ?? []).map(
+				(availability: ProductAvailabilityEntity) => ({
+					day_of_week: availability.day_of_week,
+					starts_at: availability.starts_at,
+					ends_at: availability.ends_at,
+				}),
+			),
+		};
 	}
 
 	/**
@@ -1977,7 +2034,8 @@ export class ProductService {
 	 * product that variant belongs to. That is one query however many components the bundle has.
 	 *
 	 * A product with no components does none of it. Every simple product takes that path, which is
-	 * nearly all of them, so the cost falls only on the reads that need it.
+	 * nearly all of them, so the cost falls only on the reads that need it - on the storefront read
+	 * `attachBranches` does not even load the bundle rows for one.
 	 *
 	 * The prompt is narrowed to the served language here rather than in the join, because the rows
 	 * were loaded for the dashboard's sake with every translation on them; picking one from an
@@ -2203,7 +2261,7 @@ export class ProductService {
 		}
 
 		const definitions =
-			await productCategoryAttributeService.resolveDefinitionsByLabel(
+			await productCategoryAttributeService.resolveLayoutByLabel(
 				categoryIds,
 				ProductCategoryAttributeScopeEnum.PRODUCT,
 			);
@@ -2344,17 +2402,35 @@ export class ProductService {
 
 		await this.applyFacets(query, data.filter.attribute, categoryIds);
 
-		const [entries, total] = await query
-			.orderBy(data.order_by, data.direction)
-			.pagination(data.page, data.limit)
-			.all(true);
+		query.orderBy(data.order_by, data.direction);
+
+		/*
+		 * The tie-breaker follows the requested direction, so the page matches
+		 * `IDX_product_created_at_id` as a whole and the plan stops at the limit. Left to itself,
+		 * TypeORM's distinct-id subquery appends `id ASC`, which only one direction can read
+		 * straight off the index.
+		 */
+		if (data.order_by !== OrderByEnum.ID) {
+			query.orderBy(OrderByEnum.ID, data.direction);
+		}
+
+		/*
+		 * No count: the storefront only needs to know whether to ask for another page, and at
+		 * catalog scale the `COUNT(DISTINCT product.id)` was the one listing query still linear
+		 * in the sellable catalog. The extra row is trimmed before anything is attached to it.
+		 */
+		const rows = await query
+			.paginationWithLookahead(data.page, data.limit)
+			.all();
+		const hasMore = rows.length > data.limit;
+		const entries = hasMore ? rows.slice(0, data.limit) : rows;
 
 		const withVariants = await this.attachGrossPrices(
 			await this.attachVariants(entries, data.filter.language),
 			await vatRateService.resolverFor(),
 		);
 
-		return [await this.attachCoverImages(withVariants), total] as const;
+		return [await this.attachCoverImages(withVariants), hasMore] as const;
 	}
 
 	public async findByFilter(

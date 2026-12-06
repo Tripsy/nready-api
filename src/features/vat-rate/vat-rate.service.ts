@@ -8,6 +8,7 @@ import VatRateEntity, {
 	RatedVatCategoryEnum,
 	type VatCategory,
 } from '@/features/vat-rate/vat-rate.entity';
+import { notifyVatRateChanged } from '@/features/vat-rate/vat-rate.hooks';
 import { getVatRateRepository } from '@/features/vat-rate/vat-rate.repository';
 import {
 	paramsUpdateList,
@@ -15,9 +16,13 @@ import {
 } from '@/features/vat-rate/vat-rate.validator';
 import { formatDate } from '@/helpers/date.helper';
 import { pickValuesFromObject } from '@/helpers/objects.helper';
+import { cacheProvider } from '@/providers/cache.provider';
 import { OrderDirectionEnum } from '@/shared/abstracts/entity.abstract';
 import RepositoryAbstract from '@/shared/abstracts/repository.abstract';
-import { cleanEntityCache } from '@/shared/abstracts/service.abstract';
+import {
+	cleanEntityCache,
+	cleanEntityCacheBy,
+} from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';
 
@@ -112,6 +117,9 @@ export function rateFor(
 	return rate;
 }
 
+/** The group key of the next-change lookup - see `VatRateService.nextChangeAt` */
+const NEXT_CHANGE_GROUP = 'next-change';
+
 export class VatRateService {
 	constructor(private repository: ReturnType<typeof getVatRateRepository>) {}
 
@@ -144,8 +152,10 @@ export class VatRateService {
 			);
 		}
 
+		let saved: VatRateEntity;
+
 		try {
-			return await this.repository.save({
+			saved = await this.repository.save({
 				country_code: data.country_code,
 				category: data.category,
 				rate: data.rate,
@@ -163,6 +173,12 @@ export class VatRateService {
 
 			throw error;
 		}
+
+		// Whatever its date: a backdated row changes the rate in force today, one dated ahead
+		// moves the next change
+		await this.cleanAfterWrite();
+
+		return saved;
 	}
 
 	private alreadyExistsError(
@@ -192,6 +208,7 @@ export class VatRateService {
 		const saved = await this.repository.save(data);
 
 		await cleanEntityCache(VatRateEntity, saved.id);
+		await this.cleanAfterWrite();
 
 		return saved;
 	}
@@ -215,6 +232,66 @@ export class VatRateService {
 	public async delete(id: EntityId) {
 		// `RepositoryAbstract.delete` cleans the cached read of every row it removes
 		await this.repository.createQuery().filterById(id).delete(false);
+		await this.cleanAfterWrite();
+	}
+
+	/**
+	 * The next-change lookup first, so a page rebuilt by an answer to the notification already
+	 * reads the new boundary.
+	 */
+	private async cleanAfterWrite(): Promise<void> {
+		await cleanEntityCacheBy(VatRateEntity, NEXT_CHANGE_GROUP);
+		await notifyVatRateChanged();
+	}
+
+	/**
+	 * When the rates in force next change for `countryCode`: the start, in the app's timezone,
+	 * of the earliest day a row is dated after today. `null` when nothing is scheduled.
+	 *
+	 * What a cached gross price must not outlive - a row dated ahead takes over at that moment
+	 * with no write to clean anything (`vat-rate.hooks.ts`). Passed as the `ttlCap` of the
+	 * product page.
+	 *
+	 * Cached under `vat_rate:next-change:<country>`, a group key every write drops. The entry
+	 * can also go stale with no write - once its day arrives - so an answer that is no longer
+	 * ahead is read again from the table rather than trusted.
+	 */
+	public async nextChangeAt(
+		countryCode: string = Configuration.get('company.addressCountry'),
+	): Promise<Date | null> {
+		const country = countryCode.trim().toUpperCase();
+		const today = toVatDay(new Date());
+
+		const read = async (): Promise<{ valid_from: string | null }> => {
+			const row = await this.repository
+				.createQuery()
+				.select(['vat_rate.valid_from'])
+				.filterBy('country_code', country)
+				.filterBy('valid_from', today, '>')
+				.orderBy('valid_from', OrderDirectionEnum.ASC)
+				.first();
+
+			return { valid_from: row?.valid_from ?? null };
+		};
+
+		const cached = await cacheProvider.get(
+			cacheProvider.buildKey(
+				VatRateEntity.NAME,
+				NEXT_CHANGE_GROUP,
+				country,
+			),
+			read,
+		);
+
+		let next = (cached.data as { valid_from: string | null }).valid_from;
+
+		if (next !== null && next <= today) {
+			next = (await read()).valid_from;
+		}
+
+		return next === null
+			? null
+			: dayjs.tz(next, Configuration.get('app.timezone')).toDate();
 	}
 
 	public findById(id: EntityId): Promise<VatRateEntity> {

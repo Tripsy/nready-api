@@ -514,26 +514,30 @@ export class ReviewService {
 	 *
 	 * Approved rows only, pinned ones first - a pin is the one ordering decision a moderator makes
 	 * about a list, and it has to survive whatever the reader sorts by.
+	 *
+	 * Answers whether another page follows rather than a total: the product page only asks
+	 * whether to offer "more", and the count readers see is `summary`'s, cached per product.
 	 */
-	public findByFilterPublic(
+	public async findByFilterPublic(
 		data: ValidatorOutput<ReviewValidator, 'publicFind'>,
 	) {
-		return (
-			this.repository
-				.createQuery()
-				.join('review.user', 'user', 'LEFT')
-				.select([...PUBLIC_COLUMNS, 'user.id', 'user.name'])
-				.filterBy('product_id', data.product_id)
-				// Filtering to a variant leaves out the rows naming none: those are opinions about the
-				// product, and a reader who picked a size asked for the ones speaking about it.
-				.filterBy('variant_id', data.filter.variant_id)
-				.filterBy('rating_avg', data.filter.rating_from, '>=')
-				.filterByStatus(ReviewStatusEnum.APPROVED)
-				.orderBy('is_pinned', 'DESC')
-				.orderBy(data.order_by, data.direction)
-				.pagination(data.page, data.limit)
-				.all(true)
-		);
+		const rows = await this.repository
+			.createQuery()
+			.join('review.user', 'user', 'LEFT')
+			.select([...PUBLIC_COLUMNS, 'user.id', 'user.name'])
+			.filterBy('product_id', data.product_id)
+			// Filtering to a variant leaves out the rows naming none: those are opinions about the
+			// product, and a reader who picked a size asked for the ones speaking about it.
+			.filterBy('variant_id', data.filter.variant_id)
+			.filterBy('rating_avg', data.filter.rating_from, '>=')
+			.filterByStatus(ReviewStatusEnum.APPROVED)
+			.orderBy('is_pinned', 'DESC')
+			.orderBy(data.order_by, data.direction)
+			.paginationWithLookahead(data.page, data.limit)
+			.all();
+		const hasMore = rows.length > data.limit;
+
+		return [hasMore ? rows.slice(0, data.limit) : rows, hasMore] as const;
 	}
 
 	/**

@@ -768,6 +768,52 @@ export class ArticleService {
 	}
 
 	/**
+	 * Drops the cached page of every article filed under any of the categories, after the
+	 * category's wording changed or it was deleted or restored - the page names its category and
+	 * builds the reader's own URL from its slug (`getPublicEntryById`). Answers `category.hooks.ts`
+	 * from `article.bootstrap.ts`; one pass over the `article` keyspace however many match.
+	 */
+	public async cleanPagesForCategories(
+		categoryIds: EntityId[],
+	): Promise<void> {
+		if (categoryIds.length === 0) {
+			return;
+		}
+
+		const rows: { article_id: EntityId }[] = await dataSource.query(
+			`SELECT DISTINCT article_id FROM article_category
+			WHERE category_id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+			[categoryIds],
+		);
+
+		await cleanEntityCacheMany(
+			ArticleEntity,
+			rows.map((row) => row.article_id),
+		);
+	}
+
+	/**
+	 * Drops the cached pages of the articles the users wrote - the page names its author's
+	 * account (name and email) wherever the by-line does not override it. Answers `user.hooks.ts`
+	 * from `article.bootstrap.ts`; one pass over the `article` keyspace however many match.
+	 */
+	public async cleanPagesForAuthors(userIds: EntityId[]): Promise<void> {
+		if (userIds.length === 0) {
+			return;
+		}
+
+		const rows: { id: EntityId }[] = await dataSource.query(
+			`SELECT id FROM article WHERE author_id = ANY($1::uuid[])`,
+			[userIds],
+		);
+
+		await cleanEntityCacheMany(
+			ArticleEntity,
+			rows.map((row) => row.id),
+		);
+	}
+
+	/**
 	 * The switches a reader-facing write is checked against, `null` when there is no article to
 	 * write to - soft-deleted, or never there. `article.listener.ts` turns that `null` into a
 	 * refusal: nothing may be attached to a page nobody can open.
@@ -1061,12 +1107,19 @@ export class ArticleService {
 			query.filterBy('article.id', data.filter.exclude_id, '!=');
 		}
 
-		const [entries, total] = await query
+		/*
+		 * No count: the feed only asks whether another page follows, and over these to-many
+		 * joins the count is a `COUNT(DISTINCT article.id)` over every listed match. The extra
+		 * row is trimmed before the cover images are attached.
+		 */
+		const rows = await query
 			.orderBy(data.order_by, data.direction)
-			.pagination(data.page, data.limit)
-			.all(true);
+			.paginationWithLookahead(data.page, data.limit)
+			.all();
+		const hasMore = rows.length > data.limit;
+		const entries = hasMore ? rows.slice(0, data.limit) : rows;
 
-		return [await this.attachCoverImages(entries), total] as const;
+		return [await this.attachCoverImages(entries), hasMore] as const;
 	}
 
 	public async findByFilter(

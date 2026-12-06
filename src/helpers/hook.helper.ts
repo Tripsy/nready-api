@@ -19,9 +19,13 @@ import { getSystemLogger } from '@/providers/logger.provider';
  * - **Keyed provider** - one provider per key (a source type, an entity type), looked up by the
  *   caller, which decides what an absent one means.
  *
- * Every slot holds one handler. Registering twice replaces the first rather than adding a second
- * opinion - there is one owner per step, and a duplicate registration is a reload. `null`
- * unregisters, which is what a test resets to.
+ * - **Broadcast** - a notification several features answer, each with a step of its own. For a
+ *   fact no single dependent owns the consequences of: a renamed category is baked into both the
+ *   product and the article page, and neither feature knows the other exists.
+ *
+ * Every slot holds one handler - a broadcast one per owner. Registering twice replaces the first
+ * rather than adding a second opinion - there is one owner per step, and a duplicate registration
+ * is a reload. `null` unregisters, which is what a test resets to.
  *
  * Bootstraps are skipped in the `test` environment, so every slot is empty there; a test covering
  * a hook registers its own handler.
@@ -53,6 +57,46 @@ export function createNotification<TPayload>(failureMessage: string) {
 					{ err: error, payload: payload },
 					failureMessage,
 				);
+			}
+		},
+	};
+}
+
+/**
+ * A notification with one handler per owner, each run after the caller's write has committed.
+ *
+ * Every handler runs even when an earlier one fails: the owners are independent features, and one
+ * page left stale is no reason to leave another. Each failure is logged with its owner, and none
+ * reaches the caller - the same contract as `createNotification`.
+ *
+ * Run one after another rather than together: a handler is a cache clean, which is a pass over
+ * the Redis keyspace, and two at once would only contend for it.
+ */
+export function createBroadcast<TPayload>(failureMessage: string) {
+	const handlers = new Map<string, NotificationHandler<TPayload>>();
+
+	return {
+		register: (
+			owner: string,
+			value: NotificationHandler<TPayload> | null,
+		): void => {
+			if (value) {
+				handlers.set(owner, value);
+			} else {
+				handlers.delete(owner);
+			}
+		},
+
+		notify: async (payload: TPayload): Promise<void> => {
+			for (const [owner, handler] of handlers) {
+				try {
+					await handler(payload);
+				} catch (error) {
+					getSystemLogger().error(
+						{ err: error, owner: owner, payload: payload },
+						failureMessage,
+					);
+				}
 			}
 		},
 	};
