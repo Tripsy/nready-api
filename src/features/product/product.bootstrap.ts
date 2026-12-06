@@ -6,7 +6,10 @@ import {
 import ProductEntity from '@/features/product/product.entity';
 import { productCategoryAttributeService } from '@/features/product/product-category-attribute.service';
 import { productPageCacheService } from '@/features/product/product-page-cache.service';
+import ProductVariantEntity from '@/features/product/product-variant.entity';
 import { registerTermChangedHandler } from '@/features/term/term.hooks';
+import { registerVatRateChangedHandler } from '@/features/vat-rate/vat-rate.hooks';
+import { registerTargetImagesChangedHandler } from '@/shared/registries/target-image.registry';
 
 /**
  * Answers `category`'s move notification. A product inherits attribute definitions from its
@@ -38,4 +41,19 @@ export default function registerProductBootstrap() {
 	registerBrandChangedHandler(({ ids }) =>
 		productPageCacheService.forBrands(ids),
 	);
+
+	// The page carries the product's gallery and each variant's - other sections are not ours
+	registerTargetImagesChangedHandler(
+		ProductEntity.NAME,
+		async ({ section, entityIds }) => {
+			if (section === ProductEntity.NAME) {
+				await productPageCacheService.forProducts(entityIds);
+			} else if (section === ProductVariantEntity.NAME) {
+				await productPageCacheService.forVariants(entityIds);
+			}
+		},
+	);
+
+	// Gross prices are baked into every page and listing - see `ProductPageCacheService.forAll`
+	registerVatRateChangedHandler(() => productPageCacheService.forAll());
 }

@@ -147,7 +147,7 @@ describe(controller, () => {
 	 * for the short `cache.publicTtl` - never the default TTL - while the id-keyed payload keeps
 	 * the default, since `cleanEntityCache` drops it on every edit.
 	 */
-	it('read caches the slug lookup for the public TTL only', async () => {
+	it('read caches the slug lookup for the public TTL, the page for the page TTL', async () => {
 		const cacheGet = jest.spyOn(cacheProvider, 'get');
 		const cacheGetJson = jest.spyOn(cacheProvider, 'getJson');
 
@@ -170,8 +170,12 @@ describe(controller, () => {
 			expect.any(Function),
 			Configuration.get('cache.publicTtl'),
 		);
+		// Every write the page shows cleans it, so it is kept for `pageTtl`, capped by the
+		// next VAT change - which no write announces
 		expect(cacheGetJson).toHaveBeenCalledWith(
 			cacheProvider.buildKey('product', entity.id, 'en', 'public-read'),
+			expect.any(Function),
+			Configuration.get('cache.pageTtl'),
 			expect.any(Function),
 		);
 	});

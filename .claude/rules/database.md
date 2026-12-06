@@ -294,6 +294,19 @@ Rules that follow:
   (`ProductPageCacheService`, `ArticleService.cleanPagesForCategories`). A product write drops the
   pages of the bundles composed of it, which show its label and prices. A new join into a cached
   page needs the same: a notification from the joined feature, an answer from the reader.
+  The rest of what the pages join is covered the same way: `notifyUserChanged` (a broadcast -
+  the article author, every comment thread's commenters; raised only when a write carries
+  `name` or `email`), `notifyVatRateChanged` (gross prices - `product` drops its whole keyspace)
+  and, for images, `notifyTargetImagesChanged` in `target-image.registry.ts`: `image` is
+  optional, so the slot sits in the registry and each target answers for its own sections.
+- **A VAT row dated ahead takes over at the start of its day with no write**, so nothing announces
+  it. A cached gross price stays right across that boundary only through its TTL, so an entry
+  carrying one is capped at `vatRateService.nextChangeAt()` - the `ttlCap` argument of
+  `CacheProvider.getJson`, asked on a miss only.
+- **A page every write it shows cleans may be kept for `cache.pageTtl`** (`CACHE_PAGE_TTL`, 6 h) -
+  the product `public-read` page. It decides only how often an unchanged page is rebuilt, which
+  on a large catalog's long tail is most of the misses. Before giving another payload that TTL,
+  check every row it joins has a write that cleans it; anything time-driven needs a `ttlCap`.
 
 ## 7. Query Logging
 

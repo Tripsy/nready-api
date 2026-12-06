@@ -788,6 +788,44 @@ export class CommentService {
 	 * control refetches the moment its request resolves - so a clean left to a background task
 	 * would answer the write with the page it just replaced.
 	 */
+	/**
+	 * Drops every cached thread page a user commented in - each one names its commenters.
+	 *
+	 * Answers `user.hooks.ts` from `comment.bootstrap.ts`, for a renamed, deleted or restored
+	 * account. One pass over the keyspace per target type, not per thread: a prolific commenter's
+	 * threads number in the hundreds, the types in single figures. Every status is followed - a
+	 * comment approved later shows the name it is read with then, and following it costs a
+	 * refill at most.
+	 */
+	public async cleanThreadsOf(userIds: EntityId[]): Promise<void> {
+		if (!CommentEntity.HAS_CACHE || userIds.length === 0) {
+			return;
+		}
+
+		const rows: { entity_type: CommentEntityType; entity_id: EntityId }[] =
+			await dataSource.query(
+				`SELECT DISTINCT entity_type, entity_id FROM "${CommentEntity.NAME}"
+				WHERE user_id = ANY($1::uuid[])`,
+				[userIds],
+			);
+
+		const byType = new Map<CommentEntityType, string[]>();
+
+		for (const row of rows) {
+			const ids = byType.get(row.entity_type) ?? [];
+
+			ids.push(String(row.entity_id));
+			byType.set(row.entity_type, ids);
+		}
+
+		for (const [entityType, entityIds] of byType) {
+			await this.cache.deleteByIdents(
+				`${CommentEntity.NAME}:${entityType}`,
+				entityIds,
+			);
+		}
+	}
+
 	private async cleanThreadCache(
 		entityType: CommentEntityType,
 		entityId: EntityId,

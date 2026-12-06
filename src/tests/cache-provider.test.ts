@@ -29,11 +29,21 @@ function deferred<T>(): Deferred<T> {
 
 function buildProvider() {
 	const store = new Map<string, string>();
+	const ttls = new Map<string, number>();
 
 	const fake = {
 		get: async (key: string) => store.get(key) ?? null,
-		set: async (key: string, value: string) => {
+		set: async (
+			key: string,
+			value: string,
+			_mode?: string,
+			ttl?: number,
+		) => {
 			store.set(key, String(value));
+
+			if (ttl !== undefined) {
+				ttls.set(key, ttl);
+			}
 
 			return 'OK';
 		},
@@ -60,6 +70,7 @@ function buildProvider() {
 	return {
 		provider: new CacheProvider(fake as unknown as Redis),
 		store,
+		ttls,
 	};
 }
 
@@ -220,6 +231,73 @@ describe('CacheProvider.getJson', () => {
 		expect(await asJson).toEqual({ isCached: false, json: '{"a":1}' });
 		expect(await asData).toEqual({ isCached: true, data: { a: 1 } });
 		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	/*
+	 * A cap is a moment the entry must not outlive (a VAT rate dated ahead on the product page).
+	 * It is asked on a miss only, so a hit pays nothing for it.
+	 */
+	describe('ttlCap', () => {
+		const key = 'nready-api:product:1:en:public-read';
+
+		it('shortens the TTL to the cap', async () => {
+			const { provider, ttls } = buildProvider();
+			const capAt = new Date(Date.now() + 10_000);
+
+			await provider.getJson(
+				key,
+				async () => ({ a: 1 }),
+				3600,
+				async () => capAt,
+			);
+
+			expect(ttls.get(key)).toBeGreaterThanOrEqual(9);
+			expect(ttls.get(key)).toBeLessThanOrEqual(10);
+		});
+
+		it('keeps the TTL when the cap lies beyond it, or there is none', async () => {
+			const { provider, ttls } = buildProvider();
+
+			await provider.getJson(
+				key,
+				async () => ({ a: 1 }),
+				60,
+				async () => new Date(Date.now() + 3_600_000),
+			);
+			expect(ttls.get(key)).toBe(60);
+
+			await provider.getJson(
+				'other',
+				async () => ({ a: 1 }),
+				60,
+				async () => null,
+			);
+			expect(ttls.get('other')).toBe(60);
+		});
+
+		it('keeps one second for a cap already past', async () => {
+			const { provider, ttls } = buildProvider();
+
+			await provider.getJson(
+				key,
+				async () => ({ a: 1 }),
+				3600,
+				async () => new Date(Date.now() - 5_000),
+			);
+
+			expect(ttls.get(key)).toBe(1);
+		});
+
+		it('is not asked on a hit', async () => {
+			const { provider, store } = buildProvider();
+			const cap = jest.fn(async () => null);
+
+			store.set(key, '{"a":1}');
+
+			await provider.getJson(key, async () => ({ a: 2 }), 3600, cap);
+
+			expect(cap).not.toHaveBeenCalled();
+		});
 	});
 
 	it('answers null as JSON text and stores nothing', async () => {

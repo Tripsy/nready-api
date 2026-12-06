@@ -193,11 +193,16 @@ export class CacheProvider {
 	 *
 	 * `fetchFunction` has to return an object or an array (or null): the text is what `set` stores
 	 * for those, and a bare string would come back unquoted. Shares keys and rebuilds with `get`.
+	 *
+	 * `ttlCap` answers a moment the entry must not outlive - a change that will land with no write
+	 * to clean it, such as a VAT rate dated ahead. Asked on a miss only, alongside the fetch, so a
+	 * hit pays nothing for it; `null` leaves `ttl` as is.
 	 */
 	async getJson(
 		key: string,
 		fetchFunction: () => Promise<object | null>,
 		ttl?: number,
+		ttlCap?: () => Promise<Date | null>,
 	): Promise<CacheGetJsonResults> {
 		const resolvedTtl = this.determineTtl(ttl);
 
@@ -208,7 +213,7 @@ export class CacheProvider {
 			};
 		}
 
-		const loaded = await this.load(key, fetchFunction, resolvedTtl);
+		const loaded = await this.load(key, fetchFunction, resolvedTtl, ttlCap);
 
 		return {
 			isCached: !loaded.fetched,
@@ -225,6 +230,7 @@ export class CacheProvider {
 		key: string,
 		fetchFunction: () => Promise<CacheData>,
 		ttl: number,
+		ttlCap?: () => Promise<Date | null>,
 	): Promise<Loaded> {
 		let cachedData: string | null = null;
 
@@ -260,7 +266,10 @@ export class CacheProvider {
 		const rebuild: InFlightRebuild = {};
 
 		rebuild.promise = (async () => {
-			const data = await fetchFunction();
+			const [data, capAt] = await Promise.all([
+				fetchFunction(),
+				ttlCap ? ttlCap() : Promise.resolve(null),
+			]);
 			const stored = data === null ? null : this.formatInputData(data);
 
 			/*
@@ -269,7 +278,7 @@ export class CacheProvider {
 			 * the writer just cleared.
 			 */
 			if (stored !== null && this.inFlight.get(key) === rebuild) {
-				await this.write(key, stored, ttl);
+				await this.write(key, stored, this.capTtl(ttl, capAt));
 			}
 
 			return { data, stored };
@@ -287,6 +296,20 @@ export class CacheProvider {
 				this.inFlight.delete(key);
 			}
 		}
+	}
+
+	/**
+	 * `ttl`, shortened so the entry expires by `capAt`. A moment already past keeps one second
+	 * rather than writing nothing: the caller asked for the entry, and the next miss re-reads it.
+	 */
+	private capTtl(ttl: number, capAt: Date | null): number {
+		if (!capAt) {
+			return ttl;
+		}
+
+		const untilCap = Math.ceil((capAt.getTime() - Date.now()) / 1000);
+
+		return Math.min(ttl, Math.max(1, untilCap));
 	}
 
 	/**

@@ -793,6 +793,27 @@ export class ArticleService {
 	}
 
 	/**
+	 * Drops the cached pages of the articles the users wrote - the page names its author's
+	 * account (name and email) wherever the by-line does not override it. Answers `user.hooks.ts`
+	 * from `article.bootstrap.ts`; one pass over the `article` keyspace however many match.
+	 */
+	public async cleanPagesForAuthors(userIds: EntityId[]): Promise<void> {
+		if (userIds.length === 0) {
+			return;
+		}
+
+		const rows: { id: EntityId }[] = await dataSource.query(
+			`SELECT id FROM article WHERE author_id = ANY($1::uuid[])`,
+			[userIds],
+		);
+
+		await cleanEntityCacheMany(
+			ArticleEntity,
+			rows.map((row) => row.id),
+		);
+	}
+
+	/**
 	 * The switches a reader-facing write is checked against, `null` when there is no article to
 	 * write to - soft-deleted, or never there. `article.listener.ts` turns that `null` into a
 	 * refusal: nothing may be attached to a page nobody can open.

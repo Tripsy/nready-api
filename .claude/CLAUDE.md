@@ -207,7 +207,8 @@ owner, for a fact several independent features answer).
 - **`src/shared/registries/` - polymorphic slots only**, asked by several features of one optional
   answerer (or the reverse), so no feature can own them: `target-participation.registry.ts`
   (`comment` / `rating` / `complaint` ask, `article` answers about its own rows) and
-  `target-image.registry.ts` (`article` / `product` ask, `image` provides) and
+  `target-image.registry.ts` (`article` / `product` ask, `image` provides - and announces
+  image writes back to them, so their cached pages drop) and
   `stock-availability.registry.ts` (`cart` / `product` ask, `warehouse-movement` answers). Don't add a registry
   here when one feature raises the hook - give it a `.hooks.ts`.
 

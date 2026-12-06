@@ -11,6 +11,7 @@ import {
 	type ProductStockService,
 	productStockService,
 } from '@/features/product/product-stock.service';
+import { vatRateService } from '@/features/vat-rate/vat-rate.service';
 import asyncHandler from '@/helpers/async.handler';
 import { type CacheProvider, cacheProvider } from '@/providers/cache.provider';
 import { BaseController } from '@/shared/abstracts/controller.abstract';
@@ -79,6 +80,13 @@ class ProductPublicController extends BaseController {
 				'public-read',
 			),
 			() => this.productService.getPublicEntryById(productId, language),
+			/*
+			 * Hours, not `cache.ttl`: every write the page shows cleans it (`product:<id>*` and
+			 * the hooks in `product.bootstrap.ts`). The one change no write announces - a VAT
+			 * rate dated ahead, which moves the gross prices - caps each entry instead.
+			 */
+			Configuration.get('cache.pageTtl'),
+			() => vatRateService.nextChangeAt(),
 		);
 
 		// Spliced in as stored - see `CacheProvider.getJson`

@@ -4,6 +4,9 @@ import ArticleEntity, {
 } from '@/features/article/article.entity';
 import { articleService } from '@/features/article/article.service';
 import { registerCategoryChangedHandler } from '@/features/category/category.hooks';
+import { registerUserChangedHandler } from '@/features/user/user.hooks';
+import { cleanEntityCacheMany } from '@/shared/abstracts/service.abstract';
+import { registerTargetImagesChangedHandler } from '@/shared/registries/target-image.registry';
 import {
 	type Participation,
 	ParticipationEnum,
@@ -26,6 +29,9 @@ const SETTING_BY_PARTICIPATION: Record<Participation, ArticleSetting> = {
  *
  * Also answers `category`'s change broadcast: the cached article page names its category and
  * carries its slug, so a renamed, deleted or restored category drops the pages filed under it.
+ * The same for the two other things the page is built with and does not own: its cover image
+ * (the image registry's broadcast, for the `article` section only) and its author's account
+ * (`user.hooks.ts`).
  */
 export default function registerArticleBootstrap() {
 	registerParticipationResolver(
@@ -41,5 +47,18 @@ export default function registerArticleBootstrap() {
 
 	registerCategoryChangedHandler(ArticleEntity.NAME, ({ ids }) =>
 		articleService.cleanPagesForCategories(ids),
+	);
+
+	registerTargetImagesChangedHandler(
+		ArticleEntity.NAME,
+		async ({ section, entityIds }) => {
+			if (section === ArticleEntity.NAME) {
+				await cleanEntityCacheMany(ArticleEntity, entityIds);
+			}
+		},
+	);
+
+	registerUserChangedHandler(ArticleEntity.NAME, ({ ids }) =>
+		articleService.cleanPagesForAuthors(ids),
 	);
 }

@@ -29,7 +29,10 @@ import {
 	cleanEntityCache,
 	cleanEntityCacheMany,
 } from '@/shared/abstracts/service.abstract';
-import type { TargetImage } from '@/shared/registries/target-image.registry';
+import {
+	notifyTargetImagesChanged,
+	type TargetImage,
+} from '@/shared/registries/target-image.registry';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';
 import type { StorageReadTarget } from '@/shared/types/storage.type';
@@ -43,7 +46,7 @@ export class ImageService {
 	public async create(
 		data: ValidatorOutput<ImageValidator, 'create'>,
 	): Promise<ImageEntity> {
-		return dataSource.transaction(async (manager) => {
+		const entry = await dataSource.transaction(async (manager) => {
 			const repository = manager.getRepository(ImageEntity);
 
 			const entry = {
@@ -66,17 +69,33 @@ export class ImageService {
 
 			return entrySaved;
 		});
+
+		// The image itself has no cached key yet, but the target's page may now show it
+		await notifyTargetImagesChanged({
+			section: entry.section,
+			entityIds: [entry.entity_id],
+		});
+
+		return entry;
 	}
 
 	/**
 	 * @description Update any data
+	 *
+	 * Takes the target along with the id: whatever changed - status, order, the file - may be
+	 * what the target's cached page shows, so the target is told after the write.
 	 */
 	public async update(
-		data: DeepPartial<ImageEntity> & { id: EntityId },
+		data: DeepPartial<ImageEntity> &
+			Pick<ImageEntity, 'id' | 'section' | 'entity_id'>,
 	): Promise<ImageEntity> {
 		const saved = await this.repository.save(data);
 
 		await cleanEntityCache(ImageEntity, saved.id);
+		await notifyTargetImagesChanged({
+			section: data.section,
+			entityIds: [data.entity_id],
+		});
 
 		return saved;
 	}
@@ -95,7 +114,8 @@ export class ImageService {
 
 		// One clean for the whole operation, after commit - the content rows written above
 		// have no subscriber invalidating the image's keys, and the image row itself was not
-		// touched, so nothing else would. See `cleanEntityCache`
+		// touched, so nothing else would. See `cleanEntityCache`. The target is not told:
+		// what a target page shows (`TargetImage`) carries no content
 		await cleanEntityCache(ImageEntity, entry.id);
 
 		return entry;
@@ -173,6 +193,7 @@ export class ImageService {
 		// Every row moved, in one pass: a reorder rewrites the whole group, and the
 		// order a reader sees comes from these rows. See `cleanEntityCacheMany`
 		await cleanEntityCacheMany(ImageEntity, ids);
+		await notifyTargetImagesChanged({ section, entityIds: [entity_id] });
 	}
 
 	/**
@@ -290,6 +311,13 @@ export class ImageService {
 		const entry = await this.findById(id);
 
 		await this.repository.createQuery().filterById(id).delete(false);
+
+		// Before the file goes: the row is what a page reads, and a failed file removal must
+		// not leave the page showing an image that no longer exists
+		await notifyTargetImagesChanged({
+			section: entry.section,
+			entityIds: [entry.entity_id],
+		});
 
 		await this.removeFiles([entry]);
 	}

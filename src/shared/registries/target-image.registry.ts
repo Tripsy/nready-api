@@ -1,4 +1,4 @@
-import { createQuery } from '@/helpers/hook.helper';
+import { createBroadcast, createQuery } from '@/helpers/hook.helper';
 import type { EntityId } from '@/shared/types/entity-id.type';
 
 /**
@@ -151,3 +151,32 @@ export const resolveTargetImageLists = async (
 
 	return targetImageListProvider.ask(section, imageType, entityIds);
 };
+
+export type TargetImagesChangedPayload = {
+	/** The target's table name, as the image rows file it - `section` */
+	section: string;
+	entityIds: EntityId[];
+};
+
+/**
+ * What the provider tells the targets after an image write has committed: the images some rows
+ * show changed - one was added, activated or deactivated, reordered or removed.
+ *
+ * A target that caches a page built with its images (`product`, `article`) holds them as text, so
+ * an image write leaves that page stale with none of the target's own rows written. The provider
+ * cannot clean it - it does not know the target's keys, nor which target features are installed.
+ *
+ * A broadcast, registered per owner, because several targets answer and none depends on another.
+ * Each handler gets every section and ignores the ones it does not cache: a target-side filter
+ * keeps the provider free of any list of who caches what. Lives here, not in a `.hooks.ts` of the
+ * provider, for the reason this file exists - the targets cannot import `image`.
+ */
+const targetImagesChanged = createBroadcast<TargetImagesChangedPayload>(
+	'A handler failed for changed target images',
+);
+
+/** Called from a target feature's `*.bootstrap.ts`, under its own name. */
+export const registerTargetImagesChangedHandler = targetImagesChanged.register;
+
+/** Raised by the provider once per write, after commit; nothing without a target answering. */
+export const notifyTargetImagesChanged = targetImagesChanged.notify;

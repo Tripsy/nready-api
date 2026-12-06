@@ -282,6 +282,10 @@ Anything that changes what a thread shows must go through a service method that 
 `status` in SQL leaves the public read serving the old page until the TTL passes; this bites when
 fixing data by hand during development.
 
+A page names each commenter (`user.name`), so an account write that changes the name or email,
+or a delete / restore, drops every thread the user wrote in: `user.hooks.ts` broadcasts it,
+`comment.bootstrap.ts` answers with `cleanThreadsOf` - one pass per target type, not per thread.
+
 `CommentSubscriptionEntity.HAS_CACHE` is false, and `ComplaintEntity.HAS_CACHE` is false and must stay so: the public read is per-account (`own`), and
 a shared cache would hand one reader another's complaint.
 

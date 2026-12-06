@@ -5,6 +5,10 @@ import { AccountTokenService } from '@/features/account/account-token.service';
 import type UserEntity from '@/features/user/user.entity';
 import { type UserStatus, UserStatusEnum } from '@/features/user/user.entity';
 import {
+	registerUserChangedHandler,
+	type UserChangedPayload,
+} from '@/features/user/user.hooks';
+import {
 	getUserEntityMock,
 	userOutputPayloads,
 } from '@/features/user/user.mock';
@@ -20,6 +24,7 @@ import {
 	testServiceUpdate,
 	testServiceUpdateStatus,
 } from '@/tests/jest-service.setup';
+import { mockId } from '@/tests/mocks/uuid.mock';
 
 describe('UserService', () => {
 	beforeEach(() => {
@@ -71,6 +76,67 @@ describe('UserService', () => {
 	testServiceDelete<UserEntity, UserQuery>(mockUser.query, serviceUser);
 
 	testServiceRestore<UserEntity, UserQuery>(mockUser.query, serviceUser);
+
+	/*
+	 * An article page and a comment thread name the account, so a write that changes the name or
+	 * email - or takes the account in or out of the join - is announced after it lands.
+	 */
+	describe('announces the user', () => {
+		const listen = () => {
+			const onChanged = jest.fn(
+				async (_payload: UserChangedPayload) => {},
+			);
+
+			registerUserChangedHandler('test', onChanged);
+
+			return onChanged;
+		};
+
+		afterEach(() => {
+			registerUserChangedHandler('test', null);
+		});
+
+		it.each([
+			['name', { name: 'Renamed' }],
+			['email', { email: 'renamed@example.com' }],
+		])('on an update carrying %s', async (_column, change) => {
+			mockUser.repository.save.mockResolvedValue({
+				id: mockId(1),
+			} as never);
+			const onChanged = listen();
+
+			await serviceUser.update({ id: mockId(1), ...change });
+
+			expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+		});
+
+		it('not on an update without either', async () => {
+			mockUser.repository.save.mockResolvedValue({
+				id: mockId(1),
+			} as never);
+			const onChanged = listen();
+
+			await serviceUser.update({
+				id: mockId(1),
+				status: UserStatusEnum.ACTIVE,
+			});
+
+			expect(onChanged).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			['delete', () => serviceUser.delete(mockId(1))],
+			['restore', () => serviceUser.restore(mockId(1))],
+		])('on %s', async (_name, write) => {
+			mockUser.query.delete.mockResolvedValue(1);
+			mockUser.query.restore.mockReturnThis();
+			const onChanged = listen();
+
+			await write();
+
+			expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+		});
+	});
 
 	testServiceFindById<UserEntity, UserQuery>(mockUser.query, serviceUser);
 

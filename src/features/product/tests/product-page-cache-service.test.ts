@@ -26,6 +26,7 @@ describe('ProductPageCacheService', () => {
 			'product_category',
 		],
 		['forBrands', (ids) => service.forBrands(ids), 'brand_id'],
+		['forVariants', (ids) => service.forVariants(ids), 'product_variant'],
 		[
 			'forBundlesOf',
 			(ids) => service.forBundlesOf(ids),
@@ -64,6 +65,32 @@ describe('ProductPageCacheService', () => {
 		await clean([]);
 
 		expect(query).not.toHaveBeenCalled();
+	});
+
+	it('forProducts cleans the pages themselves, with no query', async () => {
+		const query = jest.spyOn(dataSource, 'query');
+		const deleteByIdents = jest.spyOn(cacheProvider, 'deleteByIdents');
+
+		await service.forProducts([mockId(5), mockId(6)]);
+
+		expect(query).not.toHaveBeenCalled();
+		expect(deleteByIdents).toHaveBeenCalledWith(ProductEntity.NAME, [
+			mockId(5),
+			mockId(6),
+		]);
+	});
+
+	// A VAT rate reaches every gross price, so the whole keyspace goes in one pass
+	it('forAll drops the whole product keyspace', async () => {
+		const deleteByPattern = jest
+			.spyOn(cacheProvider, 'deleteByPattern')
+			.mockResolvedValue();
+
+		await service.forAll();
+
+		expect(deleteByPattern).toHaveBeenCalledWith(
+			`${cacheProvider.buildKey(ProductEntity.NAME)}:*`,
+		);
 	});
 
 	// A term is joined on every level of the page - each column has its own branch and index

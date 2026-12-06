@@ -165,6 +165,17 @@ function loadSettings() {
 				cacheTtl,
 				readSeconds(process.env.CACHE_HTTP_TTL, 30),
 			),
+			/*
+			 * For a page every write it shows already cleans - the product page (`public-read`).
+			 * Longer than `ttl` on purpose: no edit waits on it, so it only decides how often an
+			 * unchanged page is rebuilt, which on a large catalog's long tail is most of the
+			 * misses. What no write announces caps it per entry instead (`ttlCap` on
+			 * `CacheProvider.getJson`). `CACHE_TTL=0` still switches it off.
+			 */
+			pageTtl:
+				cacheTtl === 0
+					? 0
+					: readSeconds(process.env.CACHE_PAGE_TTL, 21600),
 		},
 		/*
 		 * Each `level*` array is the set of levels one destination accepts; an empty array

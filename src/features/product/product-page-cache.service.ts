@@ -1,5 +1,6 @@
 import dataSource from '@/config/data-source.config';
 import ProductEntity from '@/features/product/product.entity';
+import { cacheProvider } from '@/providers/cache.provider';
 import { cleanEntityCacheMany } from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 
@@ -7,8 +8,8 @@ import type { EntityId } from '@/shared/types/entity-id.type';
  * Drops the cached product pages (`product:<id>:<language>:public-read`) that read a row the
  * product does not own.
  *
- * The page is stored as built, wording and all, so a term, a category, a brand or a bundle's
- * component that changes leaves it stale with no product row written - and only a product write
+ * The page is stored as built, wording, images and gross prices included, so a term, a category,
+ * a brand, an image, a VAT rate or a bundle's component that changes leaves it stale with no product row written - and only a product write
  * cleans a product key. Each method resolves the products that reference what changed, then
  * cleans them in one pass over the `product` keyspace however many there are. Applying the joined
  * data at read time instead would mean parsing the stored text on the hottest read.
@@ -83,6 +84,43 @@ export class ProductPageCacheService {
 		await this.clean(
 			`SELECT id AS product_id FROM product WHERE brand_id = ANY($1::uuid[])`,
 			[brandIds],
+		);
+	}
+
+	/**
+	 * The products whose own gallery changed - the page is keyed by the product id already, so
+	 * there is nothing to resolve.
+	 */
+	public async forProducts(productIds: EntityId[]): Promise<void> {
+		await cleanEntityCacheMany(ProductEntity, productIds);
+	}
+
+	/** The products owning any of the variants - a page carries each variant's gallery. */
+	public async forVariants(variantIds: EntityId[]): Promise<void> {
+		if (variantIds.length === 0) {
+			return;
+		}
+
+		await this.clean(
+			`SELECT DISTINCT product_id FROM product_variant WHERE id = ANY($1::uuid[])`,
+			[variantIds],
+		);
+	}
+
+	/**
+	 * Every cached product read, in one pass over the `product` keyspace.
+	 *
+	 * For a change no reference narrows: a VAT rate is resolved per category for the whole
+	 * catalog, so every page with a gross price on it - and the short-TTL listing - may be off.
+	 * Rare (an editor action on a dated table), and a full pass is what keeps it correct.
+	 */
+	public async forAll(): Promise<void> {
+		if (!ProductEntity.HAS_CACHE) {
+			return;
+		}
+
+		await cacheProvider.deleteByPattern(
+			`${cacheProvider.buildKey(ProductEntity.NAME)}:*`,
 		);
 	}
 
