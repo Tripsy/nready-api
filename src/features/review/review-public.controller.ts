@@ -112,7 +112,7 @@ class ReviewPublicController extends BaseController {
 			res,
 		);
 
-		const [entries, total] =
+		const [entries, hasMore] =
 			await this.reviewService.findByFilterPublic(data);
 
 		const authorId = this.policy.getId(res.locals.auth) || null;
@@ -128,7 +128,7 @@ class ReviewPublicController extends BaseController {
 			pagination: {
 				page: data.page,
 				limit: data.limit,
-				total: total,
+				has_more: hasMore,
 			},
 			query: data,
 		});

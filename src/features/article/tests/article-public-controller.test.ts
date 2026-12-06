@@ -57,7 +57,7 @@ describe(controller, () => {
 	it('find should answer an unauthenticated caller', async () => {
 		jest.spyOn(articleService, 'findByFilterPublic').mockResolvedValue([
 			[listedEntry],
-			1,
+			false,
 		]);
 
 		const response = await request(app).get(basePath);
@@ -65,6 +65,11 @@ describe(controller, () => {
 		withDebugResponse(() => {
 			expect(response.status).toBe(200);
 			expect(response.body).toHaveProperty('success', true);
+			expect(response.body.data.pagination).toEqual({
+				page: 1,
+				limit: expect.any(Number),
+				has_more: false,
+			});
 		}, response);
 	});
 

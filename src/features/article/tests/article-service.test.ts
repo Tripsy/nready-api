@@ -225,4 +225,61 @@ describe('ArticleService', () => {
 			expect(query).not.toHaveBeenCalled();
 		});
 	});
+
+	/**
+	 * The listing answers "is there another page" instead of a total: it reads one row past the
+	 * page and drops it before the cover images are attached, so the caller never sees it.
+	 */
+	describe('findByFilterPublic lookahead', () => {
+		const payload = articleOutputPayloads.publicFind;
+		const limit = payload.limit;
+
+		function rows(count: number) {
+			return Array.from({ length: count }, (_, index) => ({
+				id: mockId(index + 1),
+			}));
+		}
+
+		beforeEach(() => {
+			// Private step that would reach the database - passed through unchanged
+			jest.spyOn(
+				serviceArticle as unknown as Record<
+					'attachCoverImages',
+					(entries: unknown[]) => Promise<unknown[]>
+				>,
+				'attachCoverImages',
+			).mockImplementation(async (entries) => entries);
+		});
+
+		it('reads one row past the page and counts nothing', async () => {
+			mockArticle.query.all.mockResolvedValue([] as never);
+
+			await serviceArticle.findByFilterPublic(payload);
+
+			expect(
+				mockArticle.query.paginationWithLookahead,
+			).toHaveBeenCalledWith(payload.page, limit);
+			expect(mockArticle.query.all).toHaveBeenCalledWith();
+		});
+
+		it('trims the extra row and reports more', async () => {
+			mockArticle.query.all.mockResolvedValue(rows(limit + 1) as never);
+
+			const [entries, hasMore] =
+				await serviceArticle.findByFilterPublic(payload);
+
+			expect(entries).toHaveLength(limit);
+			expect(hasMore).toBe(true);
+		});
+
+		it('reports no more on a short page', async () => {
+			mockArticle.query.all.mockResolvedValue(rows(limit) as never);
+
+			const [entries, hasMore] =
+				await serviceArticle.findByFilterPublic(payload);
+
+			expect(entries).toHaveLength(limit);
+			expect(hasMore).toBe(false);
+		});
+	});
 });

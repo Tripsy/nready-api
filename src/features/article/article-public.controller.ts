@@ -118,15 +118,17 @@ class ArticlePublicController extends BaseController {
 			data.filter.language = res.locals.language;
 		}
 
-		const [entries, total] =
+		const [entries, hasMore] =
 			await this.articleService.findByFilterPublic(data);
 
+		// `has_more` in place of a `total` - see `findByFilterPublic`. The storefront's
+		// infinite feed is the only reader, and all it asks is whether to fetch the next page.
 		res.locals.output.data({
 			entries: entries,
 			pagination: {
 				page: data.page,
 				limit: data.limit,
-				total: total,
+				has_more: hasMore,
 			},
 			query: data,
 		});

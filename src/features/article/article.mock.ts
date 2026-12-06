@@ -137,4 +137,7 @@ export const articleOutputPayloads = {
 	create: articleValidator.create.parse(articleInputPayloads.create),
 	update: articleValidator.update.parse(articleInputPayloads.update),
 	find: articleValidator.find.parse(articleInputPayloads.find),
+	publicFind: articleValidator.publicFind.parse(
+		articleInputPayloads.publicFind,
+	),
 };

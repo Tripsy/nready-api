@@ -1086,12 +1086,19 @@ export class ArticleService {
 			query.filterBy('article.id', data.filter.exclude_id, '!=');
 		}
 
-		const [entries, total] = await query
+		/*
+		 * No count: the feed only asks whether another page follows, and over these to-many
+		 * joins the count is a `COUNT(DISTINCT article.id)` over every listed match. The extra
+		 * row is trimmed before the cover images are attached.
+		 */
+		const rows = await query
 			.orderBy(data.order_by, data.direction)
-			.pagination(data.page, data.limit)
-			.all(true);
+			.paginationWithLookahead(data.page, data.limit)
+			.all();
+		const hasMore = rows.length > data.limit;
+		const entries = hasMore ? rows.slice(0, data.limit) : rows;
 
-		return [await this.attachCoverImages(entries), total] as const;
+		return [await this.attachCoverImages(entries), hasMore] as const;
 	}
 
 	public async findByFilter(
