@@ -19,6 +19,12 @@ x-env: &env
   # libuv's pool (4 by default) is shared by bcrypt and zlib, so under load logins and gzip queue
   # behind each other. Read once at process start - it has to be in the environment, not set in code
   UV_THREADPOOL_SIZE: "8"
+  # The code default is `trace`; a .env.production copied from .env.example would log every
+  # request at that level
+  PINO_LOG_LEVEL: info
+  # Keep V8's heap under the container's `mem_limit` (APP_MEM_LIMIT), or the kernel OOM-kills the
+  # process before V8 collects. ~75% of the limit; raise both together
+  NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=384}
 
 x-app: &app
   image: ${NREADY_API_IMAGE:-nready-api:latest}
@@ -30,6 +36,9 @@ x-app: &app
   # Above FORCE_SHUTDOWN_TIMEOUT (10s by default), so the app's own graceful shutdown - which
   # lets a cron run in progress finish - completes before Docker sends SIGKILL
   stop_grace_period: 15s
+  # Per process. On a box shared with Postgres and Redis, size this so (API_REPLICAS + 1) x limit
+  # leaves Postgres its share; NODE_OPTIONS above holds the heap to ~75% of it
+  mem_limit: ${APP_MEM_LIMIT:-512m}
 
 services:
   migrate:
@@ -46,7 +55,10 @@ services:
       WORKER_ENABLED: "false"
     ports:
       # A single host port binds one replica only. To run several, put a reverse proxy in front
-      # and drop this mapping, or publish a range ("3000-3003:3000") sized to API_REPLICAS
+      # and drop this mapping, or publish a range ("3000-3003:3000") sized to API_REPLICAS.
+      # Behind a proxy on a shared Docker network: no `ports`, no `container_name` (it blocks
+      # scaling), and the proxy re-resolves the service name so it sees every replica (Caddy:
+      # `dynamic a api 3000`)
       - "${API_PUBLISH_PORT:-3000}:3000"
     # Each replica opens its own DB_POOL_SIZE connections, as does the scheduler: keep
     # (API_REPLICAS + 1) x DB_POOL_SIZE under Postgres max_connections
