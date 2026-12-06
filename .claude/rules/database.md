@@ -89,6 +89,12 @@ Two things to know before reintroducing one:
   chosen outright, the predicate having turned selective. Reach for a purge before an index, and
   if you do add one, add it to that one table on measurement rather than as a default.
 
+The reverse predicate is a different index: `(id) WHERE deleted_at IS NOT NULL` holds only the
+deleted rows, so a hot query can **anti-join** against it (`NOT EXISTS ... deleted_at IS NOT NULL`)
+instead of inner-joining every live row - `IDX_order_deleted`, read by
+`StockReservationService.sumReserved`, where the inner join merge-walked the whole `order` primary
+key (5,892 buffers -> 20). Add one only for a hot join on measurement, like any other.
+
 What *does* need an index is the parent key of any table whose `sync*` reads with `withDeleted`,
 and it must be **non-partial** - see §3.1 and `1789600000000-product-sync-read-indexes.ts`. The
 same goes for a key a hard delete filters on: a `deleted_at IS NULL` index matches neither, so the

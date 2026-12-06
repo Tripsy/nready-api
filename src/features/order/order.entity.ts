@@ -110,6 +110,10 @@ const ENTITY_TABLE_NAME = 'order';
 	unique: true,
 	where: 'deleted_at IS NULL',
 })
+// The soft-deleted orders alone - a handful of rows. The stock reservation sum anti-joins against
+// it (`StockReservationService.sumReserved`), so the cost of leaving deleted orders out does not
+// grow with every order ever placed
+@Index('IDX_order_deleted', ['id'], { where: 'deleted_at IS NOT NULL' })
 export default class OrderEntity extends EntityAbstract {
 	static readonly NAME: string = ENTITY_TABLE_NAME;
 	static readonly HAS_CACHE: boolean = true;

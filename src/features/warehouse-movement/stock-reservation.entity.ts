@@ -44,6 +44,15 @@ const ENTITY_TABLE_NAME = 'stock_reservation';
 @Index('IDX_stock_reservation_unique', ['order_id', 'variant_id'], {
 	unique: true,
 })
+// The availability sum reads only this index (`sumReserved`): grouped by `variant_id`, it anti-joins
+// on `order_id` and adds up `quantity`, never touching the table - cost grows with the variant's
+// own reservations, a few hundred to a page. Key columns rather than `INCLUDE`: TypeORM reads
+// included columns as keys and would keep proposing to rebuild it
+@Index('IDX_stock_reservation_variant_id', [
+	'variant_id',
+	'order_id',
+	'quantity',
+])
 @Check(`(quantity > 0)`)
 export default class StockReservationEntity extends EntityIdAbstract {
 	static readonly NAME: string = ENTITY_TABLE_NAME;
@@ -55,9 +64,7 @@ export default class StockReservationEntity extends EntityIdAbstract {
 	@Column('uuid', { nullable: false })
 	order_id!: EntityId;
 
-	// The availability sum groups by it
 	@Column('uuid', { nullable: false })
-	@Index('IDX_stock_reservation_variant_id')
 	variant_id!: EntityId;
 
 	// `numeric` for the reason `order_line.quantity` is: a weighed product sells 0.75 kg
