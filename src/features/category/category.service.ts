@@ -26,6 +26,7 @@ import RepositoryAbstract from '@/shared/abstracts/repository.abstract';
 import {
 	assertValidStatusTransition,
 	cleanEntityCache,
+	cleanEntityCacheBy,
 	cleanEntityCacheMany,
 } from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
@@ -58,7 +59,7 @@ export class CategoryService {
 	public async create(
 		data: ValidatorOutput<CategoryValidator, 'create'>,
 	): Promise<CategoryEntity> {
-		return dataSource.transaction(async (manager) => {
+		const created = await dataSource.transaction(async (manager) => {
 			const repository = this.getScopedCategoryRepository(manager);
 
 			const entry: DeepPartial<CategoryEntity> = {
@@ -104,6 +105,11 @@ export class CategoryService {
 
 			return entrySaved;
 		});
+
+		// No row of its own is cached yet, but the public listing may now hold one more
+		await this.cleanPublicList();
+
+		return created;
 	}
 
 	/**
@@ -240,6 +246,7 @@ export class CategoryService {
 		// have no subscriber invalidating the category's keys, and a contents-only update
 		// never saves the category row either. See `cleanEntityCache`
 		await cleanEntityCache(CategoryEntity, updatedEntry.id);
+		await this.cleanPublicList();
 
 		// The wording a product or article page names this category by - see `category.hooks.ts`
 		if (data.contents) {
@@ -357,6 +364,7 @@ export class CategoryService {
 		 * their cached reads.
 		 */
 		await cleanEntityCacheMany(CategoryEntity, cascadedIds);
+		await this.cleanPublicList();
 	}
 
 	/**
@@ -420,6 +428,7 @@ export class CategoryService {
 		// Every row moved, in one pass: a reorder rewrites the whole group, and the
 		// order a reader sees comes from these rows. See `cleanEntityCacheMany`
 		await cleanEntityCacheMany(CategoryEntity, ids);
+		await this.cleanPublicList();
 	}
 
 	public async delete(id: EntityId) {
@@ -443,6 +452,7 @@ export class CategoryService {
 		}
 
 		await this.repository.createQuery().filterById(id).delete();
+		await this.cleanPublicList();
 		await notifyCategoryChanged({ ids: [id] });
 	}
 
@@ -473,7 +483,22 @@ export class CategoryService {
 		}
 
 		await this.repository.createQuery().filterById(id).restore();
+		await this.cleanPublicList();
 		await notifyCategoryChanged({ ids: [id] });
+	}
+
+	/**
+	 * Drops every cached page of the public listing (`category:public-list:*`, see
+	 * `CategoryPublicController.find`), after commit.
+	 *
+	 * The whole keyspace rather than the pages a write touched: a page is keyed by a digest of
+	 * its query, so nothing maps a row back to the pages listing it - and a new or restored row
+	 * belongs on pages that did not hold it. One SCAN per editor write, which is rare; the
+	 * listing in exchange is held for `cache.pageTtl` and costs no query between writes. Every
+	 * write to `category` or `category_content` has to call it, or a page stays stale for hours.
+	 */
+	private async cleanPublicList(): Promise<void> {
+		await cleanEntityCacheBy(CategoryEntity, 'public-list');
 	}
 
 	/**

@@ -278,10 +278,12 @@ Rules that follow:
 - **A cached read with no invalidation is a bug**, not a TTL policy. If an entity is cached, some
   write path owns dropping it.
 - **The one exception: anonymous storefront reads held for `cache.publicTtl`** (`CACHE_PUBLIC_TTL`,
-  30s, capped by `CACHE_TTL`) - the public product listing (`product:public-list:<language>:<digest>`)
-  and the slug lookup in front of the product page (`product:public-ref:<language>:<slug>`). A
-  listing page is built from products, variants, prices, categories and images, so no write knows
-  which pages it changed, and the sellable window moves with the clock rather than with a write.
+  30s, capped by `CACHE_TTL`) - the public product listing (`product:public-list:<language>:<digest>`),
+  the public article listing (`article:public-list:<language>:<digest>`) and the slug lookup in
+  front of the product page (`product:public-ref:<language>:<slug>`). A listing page is built
+  from many rows of other features (variants, prices, authors, categories, images), so no write
+  knows which pages it changed, and the sellable window and `publish_at` move with the clock
+  rather than with a write.
   The TTL *is* the staleness accepted, so keep it short; the id-keyed `public-read` payload behind
   the lookup is still invalidated normally. Don't extend the exception to anything per-user or
   admin-facing.
@@ -304,8 +306,11 @@ Rules that follow:
   carrying one is capped at `vatRateService.nextChangeAt()` - the `ttlCap` argument of
   `CacheProvider.getJson`, asked on a miss only.
 - **A page every write it shows cleans may be kept for `cache.pageTtl`** (`CACHE_PAGE_TTL`, 6 h) -
-  the product `public-read` page. It decides only how often an unchanged page is rebuilt, which
-  on a large catalog's long tail is most of the misses. Before giving another payload that TTL,
+  the product `public-read` page, and the public category listing
+  (`category:public-list:<language>:<digest>`), which `CategoryService.cleanPublicList` drops
+  whole after every category write - `create` included, since a new row belongs on cached pages.
+  It decides only how often an unchanged page is rebuilt, which on a large catalog's long tail is
+  most of the misses. Before giving another payload that TTL,
   check every row it joins has a write that cleans it; anything time-driven needs a `ttlCap`.
 
 ## 7. Query Logging

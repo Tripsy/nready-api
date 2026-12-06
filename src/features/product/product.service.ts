@@ -1079,13 +1079,23 @@ export class ProductService {
 	 * and attributes are five independent to-many relations, and joining them together
 	 * multiplies into their product - four variants against three option groups against six
 	 * attributes is seventy-two rows for one product, every column repeated in each.
+	 *
+	 * `storefront` reads only what the public page builds from. Variants and attributes are
+	 * reloaded there in their own projected, named shape (`attachVariants`,
+	 * `attachPublicAttributes`), so the full rows would be hydrated only to be thrown away, and a
+	 * `simple` product holds no bundle rows - `saveComposition` clears them when a bundle is
+	 * unmade. That is two to four statements fewer on a page miss, which on a large catalog is
+	 * most of what the product page costs.
 	 */
 	private async attachBranches(
 		entry: ProductEntity,
-		options: { withDeleted: boolean },
+		options: { withDeleted: boolean; storefront?: boolean },
 	): Promise<ProductEntity> {
 		const product_id = entry.id;
 		const withDeleted = options.withDeleted;
+		const storefront = options.storefront ?? false;
+		const withComposition =
+			!storefront || entry.composition === ProductCompositionEnum.BUNDLE;
 
 		const [
 			variants,
@@ -1095,16 +1105,20 @@ export class ProductService {
 			bundleGroups,
 			bundleItems,
 		] = await Promise.all([
-			dataSource.getRepository(ProductVariantEntity).find({
-				where: { product_id },
-				relations: { prices: true, attributes: true },
-				order: { position: 'ASC', id: 'ASC' },
-				withDeleted,
-			}),
-			ProductAttributeRepository.find({
-				where: { product_id },
-				withDeleted,
-			}),
+			storefront
+				? Promise.resolve([])
+				: dataSource.getRepository(ProductVariantEntity).find({
+						where: { product_id },
+						relations: { prices: true, attributes: true },
+						order: { position: 'ASC', id: 'ASC' },
+						withDeleted,
+					}),
+			storefront
+				? Promise.resolve([])
+				: ProductAttributeRepository.find({
+						where: { product_id },
+						withDeleted,
+					}),
 			dataSource.getRepository(ProductAvailabilityEntity).find({
 				where: { product_id },
 				order: { day_of_week: 'ASC', starts_at: 'ASC' },
@@ -1152,20 +1166,24 @@ export class ProductService {
 			 * the shape the payload takes too. A component names its group by `group_id`, and the
 			 * label term rides along so the editor can draw the prompt without a second read.
 			 */
-			dataSource.getRepository(ProductBundleGroupEntity).find({
-				where: { product_id },
-				relations: { label: { contents: true } },
-				order: { position: 'ASC', id: 'ASC' },
-			}),
-			dataSource.getRepository(ProductBundleItemEntity).find({
-				where: { product_id },
-				relations: { prices: true },
-				order: {
-					position: 'ASC',
-					id: 'ASC',
-					prices: { currency: 'ASC' },
-				},
-			}),
+			withComposition
+				? dataSource.getRepository(ProductBundleGroupEntity).find({
+						where: { product_id },
+						relations: { label: { contents: true } },
+						order: { position: 'ASC', id: 'ASC' },
+					})
+				: Promise.resolve([]),
+			withComposition
+				? dataSource.getRepository(ProductBundleItemEntity).find({
+						where: { product_id },
+						relations: { prices: true },
+						order: {
+							position: 'ASC',
+							id: 'ASC',
+							prices: { currency: 'ASC' },
+						},
+					})
+				: Promise.resolve([]),
 		]);
 
 		entry.variants = variants;
@@ -1686,8 +1704,9 @@ export class ProductService {
 	 * Replaces the product's own attribute rows with the named, ordered set a spec table is drawn
 	 * from.
 	 *
-	 * `attachBranches` already loaded them, but for the dashboard: bare ids, because an editor
-	 * resolves its wording through the `resolve` endpoint it drew the form from. A visitor has no
+	 * The dashboard's read (`attachBranches`) carries them as bare ids, because an editor resolves
+	 * their wording through the `resolve` endpoint it drew the form from; the storefront read
+	 * skips that load and takes this one instead. A visitor has no
 	 * such form, so `attribute_label` and `attribute_value` are joined through `term_content` here
 	 * - the same treatment `attachVariants` gives an axis, for the same reason.
 	 *
@@ -1938,10 +1957,14 @@ export class ProductService {
 			)
 			.firstOrFail();
 
-		await this.attachBranches(entry, { withDeleted: false });
+		await this.attachBranches(entry, {
+			withDeleted: false,
+			storefront: true,
+		});
 
 		/*
-		 * The variants `attachBranches` loaded are replaced by the projected, named set.
+		 * The variants come from `attachVariants` alone - `attachBranches` skips them on the
+		 * storefront read rather than loading the dashboard's rows.
 		 *
 		 * Two reasons, both of which apply only here. A branch read for the dashboard carries
 		 * `cost_price` and `min_price` - what the product costs to buy and the floor a discount may
@@ -2011,7 +2034,8 @@ export class ProductService {
 	 * product that variant belongs to. That is one query however many components the bundle has.
 	 *
 	 * A product with no components does none of it. Every simple product takes that path, which is
-	 * nearly all of them, so the cost falls only on the reads that need it.
+	 * nearly all of them, so the cost falls only on the reads that need it - on the storefront read
+	 * `attachBranches` does not even load the bundle rows for one.
 	 *
 	 * The prompt is narrowed to the served language here rather than in the join, because the rows
 	 * were loaded for the dashboard's sake with every translation on them; picking one from an

@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
+import { Configuration } from '@/config/settings.config';
 import ArticleEntity, {
 	ArticleVisibilityEnum,
 } from '@/features/article/article.entity';
@@ -16,6 +18,7 @@ import ArticleVisibilityRuleRepository, {
 } from '@/features/article/article-visibility-rule.repository';
 import asyncHandler from '@/helpers/async.handler';
 import { getRequestCountry } from '@/helpers/request.helper';
+import { applyPublicCacheControl } from '@/middleware/public-cache.middleware';
 import { type CacheProvider, cacheProvider } from '@/providers/cache.provider';
 import { BaseController } from '@/shared/abstracts/controller.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
@@ -73,7 +76,17 @@ class ArticlePublicController extends BaseController {
 			rule,
 		);
 
-		const cacheGetResults = await this.cache.get(
+		/*
+		 * Shareable only when the gate above let everyone through. A restricted article answers
+		 * by who is asking - session, subscription, country, password - so a shared cache must
+		 * never hold it; route-level `publicCacheControl` cannot tell the two apart before the
+		 * article is resolved. `errorHandler` overrides the header on any throw after this.
+		 */
+		if (ref.visibility === ArticleVisibilityEnum.PUBLIC) {
+			applyPublicCacheControl(req, res);
+		}
+
+		const cacheGetResults = await this.cache.getJson(
 			this.cache.buildKey(
 				ArticleEntity.NAME,
 				ref.id.toString(),
@@ -83,10 +96,11 @@ class ArticlePublicController extends BaseController {
 			() => this.articleService.getPublicEntryById(ref.id, language),
 		);
 
+		// Spliced in as stored - see `CacheProvider.getJson`
 		res.locals.output.meta(cacheGetResults.isCached, 'isCached');
-		res.locals.output.data(cacheGetResults.data);
+		res.locals.output.json(cacheGetResults.json);
 
-		res.json(res.locals.output);
+		res.type('json').send(res.locals.output.serialize());
 	});
 
 	/**
@@ -111,6 +125,19 @@ class ArticlePublicController extends BaseController {
 		return results.data as ArticleVisibilityRuleFields | null;
 	}
 
+	/**
+	 * Cached whole for `cache.publicTtl`, with no invalidation - the products list's trade
+	 * (`rules/database.md` §6). A page is built from articles, their authors, categories and
+	 * cover images, so no single write knows which pages it changed, and `filterPublished`
+	 * moves with the clock: an article reaching its `publish_at` joins the listing with no
+	 * write at all. The TTL is the lateness accepted for both. The article page reads its own
+	 * id-keyed entry, invalidated on every write, so it is never behind the listing.
+	 *
+	 * Keyed by a digest of the validated query, which holds everything the result varies by -
+	 * language included, filled in below before the key is taken. Unlike `read`, nothing here
+	 * depends on the caller: a restricted article is listed by its rule's `is_listed` alone, and
+	 * the access gate runs when it is opened, so one entry serves every caller.
+	 */
 	public find = asyncHandler(async (req: Request, res: Response) => {
 		const data = this.validate(this.validator.publicFind, req.query, res);
 
@@ -118,22 +145,40 @@ class ArticlePublicController extends BaseController {
 			data.filter.language = res.locals.language;
 		}
 
-		const [entries, hasMore] =
-			await this.articleService.findByFilterPublic(data);
+		const cacheGetResults = await this.cache.getJson(
+			this.cache.buildKey(
+				ArticleEntity.NAME,
+				'public-list',
+				data.filter.language,
+				createHash('sha256')
+					.update(JSON.stringify(data))
+					.digest('hex')
+					.slice(0, 32),
+			),
+			async () => {
+				const [entries, hasMore] =
+					await this.articleService.findByFilterPublic(data);
 
-		// `has_more` in place of a `total` - see `findByFilterPublic`. The storefront's
-		// infinite feed is the only reader, and all it asks is whether to fetch the next page.
-		res.locals.output.data({
-			entries: entries,
-			pagination: {
-				page: data.page,
-				limit: data.limit,
-				has_more: hasMore,
+				// `has_more` in place of a `total` - see `findByFilterPublic`. The storefront's
+				// infinite feed is the only reader, and all it asks is whether to fetch the
+				// next page.
+				return {
+					entries: entries,
+					pagination: {
+						page: data.page,
+						limit: data.limit,
+						has_more: hasMore,
+					},
+					query: data,
+				};
 			},
-			query: data,
-		});
+			Configuration.get('cache.publicTtl'),
+		);
 
-		res.json(res.locals.output);
+		res.locals.output.meta(cacheGetResults.isCached, 'isCached');
+		res.locals.output.json(cacheGetResults.json);
+
+		res.type('json').send(res.locals.output.serialize());
 	});
 }
 

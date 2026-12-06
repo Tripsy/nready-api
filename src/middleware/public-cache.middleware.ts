@@ -27,6 +27,18 @@ export function publicCacheControl(
 	res: Response,
 	next: NextFunction,
 ): void {
+	applyPublicCacheControl(req, res);
+
+	next();
+}
+
+/**
+ * The same headers, set from inside a handler - for a route whose answer is shareable only
+ * some of the time, which a route-level handler cannot know before the handler runs. The
+ * article page is the case: a public article reads the same for everyone, a restricted one is
+ * gated on the caller and must not reach a shared cache.
+ */
+export function applyPublicCacheControl(req: Request, res: Response): void {
 	const ttl = Configuration.get('cache.httpTtl');
 
 	if (ttl > 0 && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -37,6 +49,4 @@ export function publicCacheControl(
 		res.vary('Accept-Language');
 		res.vary('X-Api-Key');
 	}
-
-	next();
 }

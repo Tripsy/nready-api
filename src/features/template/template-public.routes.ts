@@ -1,3 +1,4 @@
+import { publicCacheControl } from '@/middleware/public-cache.middleware';
 import type { FeatureRoutesModule } from '@/shared/types/routes.type';
 
 export default async () => {
@@ -12,6 +13,7 @@ export default async () => {
 			read: {
 				path: '/:label',
 				method: 'get',
+				handlers: [publicCacheControl],
 			},
 		},
 	};

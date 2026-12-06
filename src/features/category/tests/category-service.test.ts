@@ -26,6 +26,7 @@ import { CategoryService } from '@/features/category/category.service';
 import type { CategoryValidator } from '@/features/category/category.validator';
 import CategoryContentRepository from '@/features/category/category-content.repository';
 import { createCurrentDate } from '@/helpers/date.helper';
+import { cacheProvider } from '@/providers/cache.provider';
 import RepositoryAbstract from '@/shared/abstracts/repository.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import {
@@ -941,7 +942,14 @@ describe('CategoryService', () => {
 		});
 	});
 
+	/** The pattern `cleanPublicList` drops - every page of `CategoryPublicController.find` */
+	const publicListPattern = `${cacheProvider.buildKey('category', 'public-list')}*`;
+
 	it('should delete by id', async () => {
+		const deleteByPattern = jest
+			.spyOn(cacheProvider, 'deleteByPattern')
+			.mockResolvedValue(undefined);
+
 		jest.spyOn(serviceCategory, 'findById').mockResolvedValue({
 			...getCategoryEntityMock(),
 			deleted_at: null,
@@ -962,9 +970,15 @@ describe('CategoryService', () => {
 		expect(mockCategory.query.delete).toHaveBeenCalledWith();
 		// A deleted category drops out of every page that joins it
 		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+		// The public listing is cached for hours and holds the row until dropped
+		expect(deleteByPattern).toHaveBeenCalledWith(publicListPattern);
 	});
 
 	it('should restore by id', async () => {
+		const deleteByPattern = jest
+			.spyOn(cacheProvider, 'deleteByPattern')
+			.mockResolvedValue(undefined);
+
 		mockCategory.query.firstOrFail.mockResolvedValue({
 			...getCategoryEntityMock(),
 			deleted_at: createCurrentDate(),
@@ -984,5 +998,7 @@ describe('CategoryService', () => {
 		expect(mockCategory.query.filterById).toHaveBeenCalledWith(mockId(1));
 		expect(mockCategory.query.restore).toHaveBeenCalledWith();
 		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+		// A restored row belongs back on pages cached without it
+		expect(deleteByPattern).toHaveBeenCalledWith(publicListPattern);
 	});
 });
