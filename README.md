@@ -43,13 +43,7 @@ The database is **PostgreSQL**, using **TypeORM** as the ORM layer.
 
 A ready-to-use Docker environment is provided for quick [setup](#-setup).
 
-This project is still a work in progress, and the next goals are:
-   - Stock relocations - the `relocation` shipping scope exists, the relocation document behind it does not yet
-   - Subscriptions - entity-only so far
-   - Dashboard stats - redo
-   - Create documentation
-
-The working list, with the design notes behind each item and the latest load-test figures, is in [TODO.md](TODO.md).
+This project is still a work in progress!
 
 Meanwhile, we're open to suggestions / feedback, and if you find this project useful, please consider giving it a star ⭐
 
