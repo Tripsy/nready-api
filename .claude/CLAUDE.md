@@ -47,6 +47,9 @@ context yet. Read the relevant one *before* proposing an approach in that area, 
   implementing. If the approach has gaps, edge cases, or a better alternative exists, flag it.
 - When the user describes a fix or approach, cross-check it against the actual codebase before
   writing code.
+- Env values in `.env.example` and any deploy script must use the exact values
+  `src/config/settings.config.ts` and its consumers accept — no type check covers them, and a
+  near-miss (`LOGGING_HISTORY=database` instead of `db`) fails silently.
 - Import helpers by file - `@/helpers/date.helper`, not `@/helpers`. There is no helpers barrel and
   none is planned; the one that existed was removed so the module graph stays explicit.
 - Follow existing code conventions used in the project. When creating or editing a file, check
