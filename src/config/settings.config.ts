@@ -166,7 +166,8 @@ function loadSettings() {
 				readSeconds(process.env.CACHE_HTTP_TTL, 30),
 			),
 			/*
-			 * For a page every write it shows already cleans - the product page (`public-read`).
+			 * For a page every write it shows already cleans - the product and article pages
+			 * (`public-read`) and the public category listing.
 			 * Longer than `ttl` on purpose: no edit waits on it, so it only decides how often an
 			 * unchanged page is rebuilt, which on a large catalog's long tail is most of the
 			 * misses. What no write announces caps it per entry instead (`ttlCap` on

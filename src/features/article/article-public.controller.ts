@@ -94,6 +94,14 @@ class ArticlePublicController extends BaseController {
 				'public-read',
 			),
 			() => this.articleService.getPublicEntryById(ref.id, language),
+			/*
+			 * Hours, not `cache.ttl`: every write the page shows cleans it - the article's own
+			 * (crons included, they write through the service) and, through the hooks in
+			 * `article.bootstrap.ts`, its category wording, cover and author. Nothing in it
+			 * moves with the clock: the publish window and the visibility are read fresh by
+			 * `resolvePublicRef` above, so no entry needs a cap.
+			 */
+			Configuration.get('cache.pageTtl'),
 		);
 
 		// Spliced in as stored - see `CacheProvider.getJson`

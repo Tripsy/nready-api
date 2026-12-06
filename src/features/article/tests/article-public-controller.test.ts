@@ -114,6 +114,36 @@ describe(controller, () => {
 		expect(firstTtl).toBe(Configuration.get('cache.publicTtl'));
 	});
 
+	/*
+	 * Every write the page shows cleans it, and the publish window is read fresh in front of
+	 * it, so it is held for the page TTL rather than the default one.
+	 */
+	it('read caches the page by id, for the page TTL', async () => {
+		const cacheGetJson = bypassCache();
+
+		jest.spyOn(articleService, 'resolvePublicRef').mockResolvedValue(
+			entity,
+		);
+		jest.spyOn(articleService, 'getPublicEntryById').mockResolvedValue(
+			publicEntry,
+		);
+		jest.spyOn(articleAccessPolicy, 'assertAccess').mockResolvedValue();
+
+		await request(app).get(`${basePath}/first-article`);
+
+		const [key, , ttl] = cacheGetJson.mock.calls[0];
+
+		expect(key).toBe(
+			cacheProvider.buildKey(
+				'article',
+				entity.id.toString(),
+				'en',
+				'public-read',
+			),
+		);
+		expect(ttl).toBe(Configuration.get('cache.pageTtl'));
+	});
+
 	it('read should answer an unauthenticated caller and consult the access gate', async () => {
 		jest.spyOn(articleService, 'resolvePublicRef').mockResolvedValue(
 			entity,

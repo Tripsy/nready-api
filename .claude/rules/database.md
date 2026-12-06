@@ -306,7 +306,8 @@ Rules that follow:
   carrying one is capped at `vatRateService.nextChangeAt()` - the `ttlCap` argument of
   `CacheProvider.getJson`, asked on a miss only.
 - **A page every write it shows cleans may be kept for `cache.pageTtl`** (`CACHE_PAGE_TTL`, 6 h) -
-  the product `public-read` page, and the public category listing
+  the product and article `public-read` pages (the article's publish window and visibility are
+  read fresh in front of it, by `resolvePublicRef`), and the public category listing
   (`category:public-list:<language>:<digest>`), which `CategoryService.cleanPublicList` drops
   whole after every category write - `create` included, since a new row belongs on cached pages.
   It decides only how often an unchanged page is rebuilt, which on a large catalog's long tail is
