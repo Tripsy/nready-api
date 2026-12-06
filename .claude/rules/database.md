@@ -90,7 +90,12 @@ Two things to know before reintroducing one:
   if you do add one, add it to that one table on measurement rather than as a default.
 
 What *does* need an index is the parent key of any table whose `sync*` reads with `withDeleted`,
-and it must be **non-partial** - see §3.1 and `1789600000000-product-sync-read-indexes.ts`.
+and it must be **non-partial** - see §3.1 and `1789600000000-product-sync-read-indexes.ts`. The
+same goes for a key a hard delete filters on: a `deleted_at IS NULL` index matches neither, so the
+statement scans the table on every call - `1796530000000-checkout-full-indexes.ts` made
+`operational_record` (read `withDeleted`) and `shipping_line` (replaced by hard delete) full for
+that reason. `migration:generate` does not compare an index's `where`, so changing one is a
+hand-written migration.
 
 ## 3. Repository & Query Layer
 

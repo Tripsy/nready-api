@@ -76,10 +76,16 @@ const ENTITY_TABLE_NAME = 'operational_record';
 	schema: 'public',
 	comment: 'Store operational records linked with cash flow operations.',
 })
+/*
+ * Not partial: `setupOperationalRecord` looks the pair up `withDeleted` - it revives a
+ * soft-deleted row rather than adding a second - and a `deleted_at IS NULL` index never matches
+ * that read, so every cash-flow write would scan the table. Reviving is also what keeps one row
+ * per pair across soft deletes, so the uniqueness holds over every row.
+ */
 @Index(
 	'IDX_operational_record_cash_flow_id',
 	['cash_flow_id', 'operational_record_type'],
-	{ unique: true, where: 'deleted_at IS NULL' },
+	{ unique: true },
 )
 @Index('IDX_operational_record_entity_id', [
 	'entity_id',
