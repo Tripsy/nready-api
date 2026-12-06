@@ -55,7 +55,7 @@ function loadSettings() {
 			),
 		},
 		language: {
-			default: process.env.APP_LANGUAGE_DEFAULT || 'ro',
+			default: process.env.APP_LANGUAGE_DEFAULT || 'en',
 			supported: (process.env.APP_LANGUAGE_SUPPORTED || 'ro,en')
 				.trim()
 				.split(','),

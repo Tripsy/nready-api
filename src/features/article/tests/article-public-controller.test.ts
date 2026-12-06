@@ -133,11 +133,13 @@ describe(controller, () => {
 
 		const [key, , ttl] = cacheGetJson.mock.calls[0];
 
+		// No `lang` and no `Accept-Language`, so the key carries the configured default -
+		// `.env` and CI (no `.env`, so the settings fallback) disagree on what that is.
 		expect(key).toBe(
 			cacheProvider.buildKey(
 				'article',
 				entity.id.toString(),
-				'en',
+				Configuration.language(),
 				'public-read',
 			),
 		);
