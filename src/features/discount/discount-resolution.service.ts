@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import dataSource from '@/config/data-source.config';
 import DiscountEntity, {
 	DiscountConditionKeys,
@@ -97,36 +98,57 @@ function inCyclicRange(value: number, [from, to]: [number, number]): boolean {
 		: value >= from || value <= to;
 }
 
-/** Expands categories to themselves plus every ancestor, so a discount on "Shoes" reaches "Shoes > Running". */
-async function expandCategoryAncestors(
+/**
+ * Every category named, mapped to itself plus every ancestor, so a discount on "Shoes" reaches
+ * "Shoes > Running". One query for the whole basket, whatever the line count.
+ */
+async function loadCategoryAncestors(
 	categoryIds: readonly EntityId[],
-): Promise<EntityId[]> {
-	if (categoryIds.length === 0) {
-		return [];
+): Promise<Map<EntityId, EntityId[]>> {
+	const unique = [...new Set(categoryIds)];
+	const ancestors = new Map<EntityId, EntityId[]>(
+		unique.map((id) => [id, [id]]),
+	);
+
+	if (unique.length === 0) {
+		return ancestors;
 	}
 
 	/*
 	 * `category` is a `@Tree('closure-table')`, so TypeORM maintains `category_closure` with
-	 * one row per ancestor/descendant pair - including the self-pair. One join therefore
+	 * one row per ancestor/descendant pair - including the self-pair. One lookup therefore
 	 * replaces a recursive walk, and re-parenting a category moves its discounts with it
 	 * because the closure rows are rebuilt by TypeORM, not by us.
 	 */
-	const rows: { id_ancestor: EntityId }[] = await dataSource.query(
-		`SELECT DISTINCT id_ancestor FROM category_closure WHERE id_descendant = ANY($1)`,
-		[[...categoryIds]],
-	);
+	const rows: { id_descendant: EntityId; id_ancestor: EntityId }[] =
+		await dataSource.query(
+			`SELECT id_descendant, id_ancestor FROM category_closure WHERE id_descendant = ANY($1)`,
+			[unique],
+		);
 
-	return [...new Set([...categoryIds, ...rows.map((r) => r.id_ancestor)])];
+	for (const row of rows) {
+		const list = ancestors.get(row.id_descendant);
+
+		if (list && !list.includes(row.id_ancestor)) {
+			list.push(row.id_ancestor);
+		}
+	}
+
+	return ancestors;
 }
+
+/** The entity ids one line could match, grouped by target type. */
+type TargetGroups = Map<DiscountTargetType, EntityId[]>;
 
 /**
  * The entity ids this line could match, grouped by target type - every category ancestor
  * included, so a discount on "Shoes" reaches a product in "Shoes > Running".
  */
-async function buildTargetGroups(
+function buildTargetGroups(
 	context: DiscountLineContext,
-): Promise<Map<DiscountTargetType, EntityId[]>> {
-	const groups = new Map<DiscountTargetType, EntityId[]>([
+	ancestors: ReadonlyMap<EntityId, readonly EntityId[]>,
+): TargetGroups {
+	const groups: TargetGroups = new Map([
 		[DiscountTargetTypeEnum.VARIANT, [context.variantId]],
 		[DiscountTargetTypeEnum.PRODUCT, [context.productId]],
 	]);
@@ -139,9 +161,13 @@ async function buildTargetGroups(
 		groups.set(DiscountTargetTypeEnum.BRAND, [context.brandId]);
 	}
 
-	const categoryIds = await expandCategoryAncestors(
-		context.categoryIds ?? [],
-	);
+	const categoryIds = [
+		...new Set(
+			(context.categoryIds ?? []).flatMap(
+				(id) => ancestors.get(id) ?? [id],
+			),
+		),
+	];
 
 	if (categoryIds.length > 0) {
 		groups.set(DiscountTargetTypeEnum.CATEGORY, categoryIds);
@@ -150,18 +176,27 @@ async function buildTargetGroups(
 	return groups;
 }
 
+/** One `discount_target` row a basket matched, naming the discount it belongs to. */
+export type MatchedTarget = {
+	discount_id: EntityId;
+	target_type: DiscountTargetType;
+	entity_id: EntityId;
+};
+
 /**
- * Every live discount linked to anything on this line, in one query.
+ * Every live discount linked to anything on any line of the basket - the matched target rows in
+ * one query, then the discounts they belong to in a second, run only when something matched (on
+ * most baskets nothing does). Which line each discount reaches is answered from the targets by
+ * `candidatesForLine`, so the cost does not grow with the line count.
  *
- * Targets are polymorphic, so all five kinds live in one table and the lookup is a single
- * statement joined to the discount for its window - one round trip however many category
- * ancestors turned up. A table per target kind cost a query each plus a union in application
- * code.
+ * Targets are polymorphic, so all five kinds live in one table. One `OR` group per target type
+ * rather than a row-value `IN ((type, id), …)`: Postgres will not accept a parameterized list of
+ * anonymous composites ("input of anonymous composite types is not implemented"). Each group is
+ * an equality on `target_type` and an `IN` on `entity_id`, which is exactly the shape
+ * `IDX_discount_target_entity` is built for.
  *
- * One `OR` group per target type rather than a row-value `IN ((type, id), …)`: Postgres will
- * not accept a parameterized list of anonymous composites ("input of anonymous composite types
- * is not implemented"). Each group is an equality on `target_type` and an `IN` on `entity_id`,
- * which is exactly the shape `IDX_discount_target_entity` is built for.
+ * The window is read across the whole span of the lines' clocks and re-checked per line by
+ * `isActiveAt` - every caller prices a basket at one moment, so the span is a single instant.
  *
  * `scope = 'order'` never appears here: those apply to the basket as a whole and are resolved by
  * `findOrderCandidates` in a pass of their own. Folding them in would charge them once per line.
@@ -172,12 +207,29 @@ async function buildTargetGroups(
  * `findShippingCandidates`.
  */
 async function findCandidates(
-	context: DiscountLineContext,
-): Promise<DiscountEntity[]> {
-	const groups = await buildTargetGroups(context);
+	lineGroups: readonly TargetGroups[],
+	earliest: Date,
+	latest: Date,
+): Promise<{
+	targets: MatchedTarget[];
+	discounts: Map<EntityId, DiscountEntity>;
+}> {
+	const union = new Map<DiscountTargetType, Set<EntityId>>();
 
-	if (groups.size === 0) {
-		return [];
+	for (const groups of lineGroups) {
+		for (const [targetType, entityIds] of groups) {
+			const set = union.get(targetType) ?? new Set<EntityId>();
+
+			for (const id of entityIds) {
+				set.add(id);
+			}
+
+			union.set(targetType, set);
+		}
+	}
+
+	if (union.size === 0) {
+		return { targets: [], discounts: new Map() };
 	}
 
 	const clauses: string[] = [];
@@ -185,40 +237,98 @@ async function findCandidates(
 
 	let index = 0;
 
-	for (const [targetType, entityIds] of groups) {
+	for (const [targetType, entityIds] of union) {
 		clauses.push(
 			`(target.target_type = :type${index} AND target.entity_id IN (:...ids${index}))`,
 		);
 
 		parameters[`type${index}`] = targetType;
-		parameters[`ids${index}`] = entityIds;
+		parameters[`ids${index}`] = [...entityIds];
 
 		index++;
 	}
 
-	const now = context.now ?? new Date();
-
-	return dataSource
-		.getRepository(DiscountEntity)
-		.createQueryBuilder('discount')
+	const targets: MatchedTarget[] = await dataSource
+		.getRepository(DiscountTargetEntity)
+		.createQueryBuilder('target')
+		.select([
+			'target.discount_id AS discount_id',
+			'target.target_type AS target_type',
+			'target.entity_id AS entity_id',
+		])
 		.innerJoin(
-			DiscountTargetEntity,
-			'target',
-			'target.discount_id = discount.id AND target.deleted_at IS NULL',
+			DiscountEntity,
+			'discount',
+			'discount.id = target.discount_id AND discount.deleted_at IS NULL',
 		)
 		.where(`(${clauses.join(' OR ')})`, parameters)
+		.andWhere('target.deleted_at IS NULL')
 		.andWhere('discount.scope != :shippingScope', {
 			shippingScope: DiscountScopeEnum.SHIPPING,
 		})
-		.andWhere('discount.deleted_at IS NULL')
-		.andWhere('(discount.start_at IS NULL OR discount.start_at <= :now)', {
-			now,
+		.andWhere(
+			'(discount.start_at IS NULL OR discount.start_at <= :latest)',
+			{
+				latest,
+			},
+		)
+		.andWhere('(discount.end_at IS NULL OR discount.end_at >= :earliest)', {
+			earliest,
 		})
-		.andWhere('(discount.end_at IS NULL OR discount.end_at >= :now)', {
-			now,
-		})
-		.distinct(true)
-		.getMany();
+		.getRawMany();
+
+	if (targets.length === 0) {
+		return { targets: [], discounts: new Map() };
+	}
+
+	const discounts = await dataSource.getRepository(DiscountEntity).findBy({
+		id: In([...new Set(targets.map((target) => target.discount_id))]),
+	});
+
+	return {
+		targets: targets,
+		discounts: new Map(
+			discounts.map((discount) => [discount.id, discount]),
+		),
+	};
+}
+
+/**
+ * The discounts among the basket's matched targets that reach this line - one whose target names
+ * anything in its groups - each once, however many of its targets matched.
+ */
+export function candidatesForLine(
+	groups: ReadonlyMap<DiscountTargetType, readonly EntityId[]>,
+	targets: readonly MatchedTarget[],
+	discounts: ReadonlyMap<EntityId, DiscountEntity>,
+): DiscountEntity[] {
+	const reached = new Map<EntityId, DiscountEntity>();
+
+	for (const target of targets) {
+		if (reached.has(target.discount_id)) {
+			continue;
+		}
+
+		if (!groups.get(target.target_type)?.includes(target.entity_id)) {
+			continue;
+		}
+
+		const discount = discounts.get(target.discount_id);
+
+		if (discount) {
+			reached.set(discount.id, discount);
+		}
+	}
+
+	return [...reached.values()];
+}
+
+/** The discount's own window, inclusive at both ends, open where a bound is null. */
+function isActiveAt(discount: DiscountEntity, now: Date): boolean {
+	return (
+		(discount.start_at === null || discount.start_at <= now) &&
+		(discount.end_at === null || discount.end_at >= now)
+	);
 }
 
 /**
@@ -552,54 +662,88 @@ export function computeShippingReduction(
 
 export class DiscountResolutionService {
 	/**
-	 * The single best discount for one basket line, or null when nothing applies.
+	 * The single best discount for each basket line, index-aligned with `contexts`.
 	 *
 	 * Every candidate is costed and the largest reduction wins outright - there is no scope
 	 * precedence, so a product promotion can beat a client's own discount. Ties go to the
 	 * lowest id, which keeps the outcome stable across reruns rather than leaving it to row
 	 * order.
+	 *
+	 * Batched: the category walk and the candidate lookup each run once for the whole basket,
+	 * so a read costs the same two or three statements at one line or fifty.
 	 */
-	public async resolveForLine(
-		context: DiscountLineContext,
-	): Promise<ResolvedDiscount | null> {
-		const candidates = await findCandidates(context);
-
-		let best: ResolvedDiscount | null = null;
-
-		for (const discount of candidates) {
-			if (!evaluateConditions(discount.conditions, context)) {
-				continue;
-			}
-
-			const reduction = computeReduction(discount, context);
-
-			if (reduction <= 0) {
-				continue;
-			}
-
-			const isBetter =
-				best === null ||
-				reduction > best.reduction ||
-				(reduction === best.reduction &&
-					discount.id < best.discount.id);
-
-			if (isBetter) {
-				best = {
-					discount,
-					reduction,
-					snapshot: buildSnapshot(discount, reduction),
-				};
-			}
+	public async resolveForLines(
+		contexts: readonly DiscountLineContext[],
+	): Promise<(ResolvedDiscount | null)[]> {
+		if (contexts.length === 0) {
+			return [];
 		}
 
-		return best;
+		const fallbackNow = new Date();
+		const clocks = contexts.map((context) => context.now ?? fallbackNow);
+		const times = clocks.map((clock) => clock.getTime());
+
+		const ancestors = await loadCategoryAncestors(
+			contexts.flatMap((context) => context.categoryIds ?? []),
+		);
+		const lineGroups = contexts.map((context) =>
+			buildTargetGroups(context, ancestors),
+		);
+
+		const { targets, discounts } = await findCandidates(
+			lineGroups,
+			new Date(Math.min(...times)),
+			new Date(Math.max(...times)),
+		);
+
+		return contexts.map((context, index) => {
+			const now = clocks[index];
+			const lineContext = { ...context, now: now };
+
+			let best: ResolvedDiscount | null = null;
+
+			for (const discount of candidatesForLine(
+				lineGroups[index],
+				targets,
+				discounts,
+			)) {
+				if (
+					!isActiveAt(discount, now) ||
+					!evaluateConditions(discount.conditions, lineContext)
+				) {
+					continue;
+				}
+
+				const reduction = computeReduction(discount, lineContext);
+
+				if (reduction <= 0) {
+					continue;
+				}
+
+				const isBetter =
+					best === null ||
+					reduction > best.reduction ||
+					(reduction === best.reduction &&
+						discount.id < best.discount.id);
+
+				if (isBetter) {
+					best = {
+						discount,
+						reduction,
+						snapshot: buildSnapshot(discount, reduction),
+					};
+				}
+			}
+
+			return best;
+		});
 	}
 
 	/**
 	 * The single best order-wide campaign for a basket, or null when none applies.
 	 *
-	 * Costed the way `resolveForLine` is - largest reduction wins outright, ties to the lowest id
-	 * - except that what is compared is the figure taken off the **whole** basket. That is why
+	 * Costed the way `resolveForLines` costs a line - largest reduction wins outright, ties to the
+	 * lowest id - except that what is compared is the figure taken off the **whole** basket. That is why
 	 * the lines are handed over rather than just their total: a floor on one of them changes what
 	 * a campaign is worth overall, so two campaigns cannot be ranked without pricing both.
 	 *

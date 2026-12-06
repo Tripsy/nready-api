@@ -114,6 +114,11 @@ own `reduction`**, and `discount_reduction` is their sum.
 
 ## 7. Where it is resolved
 
+The line pass is resolved for a whole basket at once (`resolveForLines`): one category walk and
+one target lookup cover every line, each line then keeping the candidates whose matched targets
+are its own (`candidatesForLine`). A caller pricing lines one by one puts the per-line round trips
+back - batch them.
+
 - **Cart** - `cart-pricing.service.ts`, three passes: price, line discounts, campaign. Priced
   against a client only when the caller names one (`CartPricingContext.clientId`), which the
   checkout screen does and the basket page does not, since an account may hold several clients.

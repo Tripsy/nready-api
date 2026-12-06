@@ -149,11 +149,34 @@ export class OrderDiscountService {
 			),
 		);
 
-		const perLine: OrderLineDiscount[] = await Promise.all(
-			lines.map(async (line): Promise<OrderLineDiscount> => {
-				const minPrice =
-					catalog.minPriceByVariant.get(line.variant_id) ?? null;
+		// The catalog's pass for every line without a typed discount, in one batch
+		const catalogLines = lines.filter((line) => !line.discount);
 
+		const resolvedLines = await this.discountResolution.resolveForLines(
+			catalogLines.map((line) => ({
+				clientId: context.clientId,
+				countryCode: context.countryCode ?? null,
+				variantId: line.variant_id,
+				productId: line.product_id,
+				brandId: catalog.brandByProduct.get(line.product_id) ?? null,
+				categoryIds:
+					catalog.categoriesByProduct.get(line.product_id) ?? [],
+				quantity: line.quantity,
+				unitPrice: line.price,
+				exchangeRate: context.exchangeRate,
+				minPrice:
+					catalog.minPriceByVariant.get(line.variant_id) ?? null,
+				orderValue: orderValue,
+				now: context.now,
+			})),
+		);
+
+		const resolvedByLine = new Map(
+			catalogLines.map((line, index) => [line, resolvedLines[index]]),
+		);
+
+		const perLine: OrderLineDiscount[] = lines.map(
+			(line): OrderLineDiscount => {
 				if (line.discount) {
 					/*
 					 * No `exchangeRate`: an operator's `amount` is in the document's currency,
@@ -164,7 +187,9 @@ export class OrderDiscountService {
 						productId: line.product_id,
 						quantity: line.quantity,
 						unitPrice: line.price,
-						minPrice: minPrice,
+						minPrice:
+							catalog.minPriceByVariant.get(line.variant_id) ??
+							null,
 					});
 
 					return {
@@ -179,28 +204,13 @@ export class OrderDiscountService {
 					};
 				}
 
-				const resolved = await this.discountResolution.resolveForLine({
-					clientId: context.clientId,
-					countryCode: context.countryCode ?? null,
-					variantId: line.variant_id,
-					productId: line.product_id,
-					brandId:
-						catalog.brandByProduct.get(line.product_id) ?? null,
-					categoryIds:
-						catalog.categoriesByProduct.get(line.product_id) ?? [],
-					quantity: line.quantity,
-					unitPrice: line.price,
-					exchangeRate: context.exchangeRate,
-					minPrice: minPrice,
-					orderValue: orderValue,
-					now: context.now,
-				});
+				const resolved = resolvedByLine.get(line) ?? null;
 
 				return {
 					snapshots: resolved ? [resolved.snapshot] : null,
 					reduction: resolved?.reduction ?? 0,
 				};
-			}),
+			},
 		);
 
 		/*

@@ -297,48 +297,58 @@ export class CartPricingService {
 			),
 		);
 
-		// Second pass: the best discount per line, costed against that subtotal.
-		const lines = await Promise.all(
-			draftLines.map(async (line) => {
-				/*
-				 * A bundle header is skipped because it carries no money to reduce. Its components
-				 * are ordinary variants and are costed like any other line, so a campaign on one
-				 * of them reaches a bundle - but a discount naming the **bundle product** itself
-				 * never fires, having nothing but a zero to apply to.
-				 */
-				if (line.issue !== null || line.is_bundle) {
-					return line;
-				}
-
-				const resolved = await this.discountResolution.resolveForLine({
-					clientId: context.clientId ?? null,
-					countryCode: context.countryCode ?? null,
-					variantId: line.variant_id,
-					productId: line.product_id,
-					brandId:
-						catalog.brandByProduct.get(line.product_id) ?? null,
-					categoryIds:
-						catalog.categoriesByProduct.get(line.product_id) ?? [],
-					quantity: line.quantity,
-					unitPrice: line.unit_price,
-					minPrice:
-						catalog.minPriceByVariant.get(line.variant_id) ?? null,
-					orderValue: subtotal,
-					now: now,
-				});
-
-				const reduction = resolved?.reduction ?? 0;
-				const total = roundMoney(line.subtotal - reduction);
-
-				return {
-					...line,
-					discount_reduction: reduction,
-					discount: resolved ? [resolved.snapshot] : null,
-					total: total,
-					vat_amount: roundMoney((total * line.vat_rate) / 100),
-				};
-			}),
+		/*
+		 * Second pass: the best discount per line, costed against that subtotal - resolved for
+		 * every eligible line in one batch, so the statements do not grow with the basket.
+		 *
+		 * A bundle header is skipped because it carries no money to reduce. Its components are
+		 * ordinary variants and are costed like any other line, so a campaign on one of them
+		 * reaches a bundle - but a discount naming the **bundle product** itself never fires,
+		 * having nothing but a zero to apply to.
+		 */
+		const eligible = draftLines.filter(
+			(line) => line.issue === null && !line.is_bundle,
 		);
+
+		const resolvedLines = await this.discountResolution.resolveForLines(
+			eligible.map((line) => ({
+				clientId: context.clientId ?? null,
+				countryCode: context.countryCode ?? null,
+				variantId: line.variant_id,
+				productId: line.product_id,
+				brandId: catalog.brandByProduct.get(line.product_id) ?? null,
+				categoryIds:
+					catalog.categoriesByProduct.get(line.product_id) ?? [],
+				quantity: line.quantity,
+				unitPrice: line.unit_price,
+				minPrice:
+					catalog.minPriceByVariant.get(line.variant_id) ?? null,
+				orderValue: subtotal,
+				now: now,
+			})),
+		);
+
+		const resolvedByLine = new Map(
+			eligible.map((line, index) => [line, resolvedLines[index]]),
+		);
+
+		const lines = draftLines.map((line) => {
+			if (!resolvedByLine.has(line)) {
+				return line;
+			}
+
+			const resolved = resolvedByLine.get(line) ?? null;
+			const reduction = resolved?.reduction ?? 0;
+			const total = roundMoney(line.subtotal - reduction);
+
+			return {
+				...line,
+				discount_reduction: reduction,
+				discount: resolved ? [resolved.snapshot] : null,
+				total: total,
+				vat_amount: roundMoney((total * line.vat_rate) / 100),
+			};
+		});
 
 		/*
 		 * Third pass: an order-wide campaign, costed against the basket and apportioned over what
@@ -472,13 +482,40 @@ export class CartPricingService {
 		];
 		// Only the lines a shopper added directly can be a bundle; a component never is, since
 		// `product.md` §8.4 forbids nesting one inside another.
-		const headerProductIds = [
-			...new Set(
-				items
-					.filter((item) => item.parent_id === null)
-					.map((item) => item.product_id),
-			),
-		];
+		const headerProductIds = new Set(
+			items
+				.filter((item) => item.parent_id === null)
+				.map((item) => item.product_id),
+		);
+
+		const variantsRead = dataSource
+			.getRepository(ProductVariantEntity)
+			.find({
+				where: { id: In(variantIds) },
+				relations: { product: true },
+				withDeleted: true,
+			});
+
+		/*
+		 * Chained behind the variant read, which carries each product's `composition`: only a
+		 * bundle has a composition to load, and on the usual all-simple basket that saves both
+		 * of its statements. The other reads below do not wait on it. The same freshly read
+		 * `composition` is what `buildGroup` decides bundle-or-not by, so the two cannot disagree.
+		 */
+		const compositionsRead = variantsRead.then((loaded) =>
+			this.bundleSelection.loadComposition([
+				...new Set(
+					loaded
+						.filter(
+							(variant) =>
+								variant.product?.composition ===
+									ProductCompositionEnum.BUNDLE &&
+								headerProductIds.has(variant.product.id),
+						)
+						.map((variant) => variant.product.id),
+				),
+			]),
+		);
 
 		const [
 			variants,
@@ -493,11 +530,7 @@ export class CartPricingService {
 			productContents,
 			vatRate,
 		] = await Promise.all([
-			dataSource.getRepository(ProductVariantEntity).find({
-				where: { id: In(variantIds) },
-				relations: { product: true },
-				withDeleted: true,
-			}),
+			variantsRead,
 			dataSource.getRepository(ProductPriceEntity).find({
 				where: { variant_id: In(variantIds), currency: currency },
 			}),
@@ -560,7 +593,7 @@ export class CartPricingService {
 							currency: currency,
 						},
 					}),
-			this.bundleSelection.loadComposition(headerProductIds),
+			compositionsRead,
 			// Names only, in the shopper's content language - one row per product at most, by
 			// the `(product_id, language)` unique index.
 			dataSource.getRepository(ProductContentEntity).find({
