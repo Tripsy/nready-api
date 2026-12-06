@@ -53,6 +53,7 @@ import { SLUG_UNIQUE_INDEX } from '@/features/product/product-content.entity';
 import ProductContentRepository from '@/features/product/product-content.repository';
 import ProductOptionRepository from '@/features/product/product-option.repository';
 import ProductOptionGroupEntity from '@/features/product/product-option-group.entity';
+import { productPageCacheService } from '@/features/product/product-page-cache.service';
 import ProductTagRepository from '@/features/product/product-tag.repository';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
 import ProductVariantRepository, {
@@ -444,6 +445,7 @@ export class ProductService {
 		const saved = await this.repository.save(data);
 
 		await cleanEntityCache(ProductEntity, saved.id);
+		await productPageCacheService.forBundlesOf([saved.id]);
 
 		return saved;
 	}
@@ -498,6 +500,9 @@ export class ProductService {
 		 * the cache from a snapshot about to be superseded.
 		 */
 		await cleanEntityCache(ProductEntity, updatedEntry.id);
+
+		// A bundle's page shows this product's label and prices as one of its components
+		await productPageCacheService.forBundlesOf([updatedEntry.id]);
 
 		return updatedEntry;
 	}
@@ -1025,10 +1030,12 @@ export class ProductService {
 
 	public async delete(id: EntityId) {
 		await this.repository.createQuery().filterById(id).delete();
+		await productPageCacheService.forBundlesOf([id]);
 	}
 
 	public async restore(id: EntityId) {
 		await this.repository.createQuery().filterById(id).restore();
+		await productPageCacheService.forBundlesOf([id]);
 	}
 
 	public findById(
@@ -1870,6 +1877,14 @@ export class ProductService {
 				'product.created_at',
 				'product.updated_at',
 
+				/*
+				 * Every join below is a plain `join`, so this list is the whole of what the page
+				 * carries from it. `joinAndSelect` would select each joined row entire and override
+				 * the columns named here - status, sort order, timestamps and soft-delete columns
+				 * on a route with no policy, and in a cached payload no status change cleans.
+				 * Each joined alias names its primary key, which TypeORM needs to map the rows.
+				 */
+				'content.id',
 				'content.language',
 				'content.slug',
 				'content.label',
@@ -1878,7 +1893,10 @@ export class ProductService {
 
 				'brand.id',
 				'brand.name',
+				// The page links the brand; without the slug it cannot build the href
+				'brand.slug',
 
+				'category.id',
 				'category.category_id',
 				'category_row.id',
 				'category_content.id',
@@ -1886,6 +1904,7 @@ export class ProductService {
 				'category_content.label',
 				'category_content.slug',
 
+				'tag.id',
 				'tag.tag_id',
 				'tag_row.id',
 				'tag_content.id',
@@ -1893,25 +1912,25 @@ export class ProductService {
 				'tag_content.value',
 			])
 			.filterById(id)
-			.joinAndSelect(
+			.join(
 				'product.contents',
 				'content',
 				'INNER',
 				'content.language = :language',
 				{ language },
 			)
-			.joinAndSelect('product.brand', 'brand', 'LEFT')
-			.joinAndSelect('product.categories', 'category', 'LEFT')
-			.joinAndSelect('category.category', 'category_row', 'LEFT')
-			.joinAndSelect(
+			.join('product.brand', 'brand', 'LEFT')
+			.join('product.categories', 'category', 'LEFT')
+			.join('category.category', 'category_row', 'LEFT')
+			.join(
 				'category_row.contents',
 				'category_content',
 				'LEFT',
 				'category_content.language = :language',
 			)
-			.joinAndSelect('product.tags', 'tag', 'LEFT')
-			.joinAndSelect('tag.tag', 'tag_row', 'LEFT')
-			.joinAndSelect(
+			.join('product.tags', 'tag', 'LEFT')
+			.join('tag.tag', 'tag_row', 'LEFT')
+			.join(
 				'tag_row.contents',
 				'tag_content',
 				'LEFT',
@@ -1964,7 +1983,23 @@ export class ProductService {
 			entryWithOptions,
 		]);
 
-		return await this.attachPublicGalleries(entryWithCover);
+		const entryWithGalleries =
+			await this.attachPublicGalleries(entryWithCover);
+
+		/*
+		 * The one branch `attachBranches` leaves as loaded: the availability windows, read for
+		 * the dashboard as whole rows. A storefront needs only when each window is open.
+		 */
+		return {
+			...entryWithGalleries,
+			availabilities: (entryWithGalleries.availabilities ?? []).map(
+				(availability: ProductAvailabilityEntity) => ({
+					day_of_week: availability.day_of_week,
+					starts_at: availability.starts_at,
+					ends_at: availability.ends_at,
+				}),
+			),
+		};
 	}
 
 	/**

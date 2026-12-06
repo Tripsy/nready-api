@@ -768,6 +768,31 @@ export class ArticleService {
 	}
 
 	/**
+	 * Drops the cached page of every article filed under any of the categories, after the
+	 * category's wording changed or it was deleted or restored - the page names its category and
+	 * builds the reader's own URL from its slug (`getPublicEntryById`). Answers `category.hooks.ts`
+	 * from `article.bootstrap.ts`; one pass over the `article` keyspace however many match.
+	 */
+	public async cleanPagesForCategories(
+		categoryIds: EntityId[],
+	): Promise<void> {
+		if (categoryIds.length === 0) {
+			return;
+		}
+
+		const rows: { article_id: EntityId }[] = await dataSource.query(
+			`SELECT DISTINCT article_id FROM article_category
+			WHERE category_id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+			[categoryIds],
+		);
+
+		await cleanEntityCacheMany(
+			ArticleEntity,
+			rows.map((row) => row.article_id),
+		);
+	}
+
+	/**
 	 * The switches a reader-facing write is checked against, `null` when there is no article to
 	 * write to - soft-deleted, or never there. `article.listener.ts` turns that `null` into a
 	 * refusal: nothing may be attached to a page nobody can open.

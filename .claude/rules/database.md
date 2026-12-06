@@ -285,6 +285,15 @@ Rules that follow:
   The TTL *is* the staleness accepted, so keep it short; the id-keyed `public-read` payload behind
   the lookup is still invalidated normally. Don't extend the exception to anything per-user or
   admin-facing.
+- **A cached payload that joins another feature's rows is that feature's write to clean too.**
+  The product and article `public-read` pages are stored as built, so a renamed term, category or
+  brand leaves them stale with none of their own rows written. The owning feature announces the
+  change after commit from its `<feature>.hooks.ts` - `notifyTermChanged`, `notifyBrandChanged`,
+  `notifyCategoryChanged` (a broadcast: `product` and `article` both answer), `notifyCategoryMoved`
+  - and the reader resolves the ids it cached and drops them with one `cleanEntityCacheMany`
+  (`ProductPageCacheService`, `ArticleService.cleanPagesForCategories`). A product write drops the
+  pages of the bundles composed of it, which show its label and prices. A new join into a cached
+  page needs the same: a notification from the joined feature, an answer from the reader.
 
 ## 7. Query Logging
 

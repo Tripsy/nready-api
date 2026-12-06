@@ -11,7 +11,9 @@ import {
 	CategoryTypeEnum,
 } from '@/features/category/category.entity';
 import {
+	type CategoryChangedPayload,
 	type CategoryMovedPayload,
+	registerCategoryChangedHandler,
 	registerCategoryMovedHandler,
 } from '@/features/category/category.hooks';
 import {
@@ -391,12 +393,22 @@ describe('CategoryService', () => {
 			);
 			registerCategoryMovedHandler(onMoved);
 
+			const onChanged = jest.fn(
+				async (_payload: CategoryChangedPayload) => {},
+			);
+			registerCategoryChangedHandler('test', onChanged);
+
 			const result = await serviceCategory
 				.updateDataWithContent(entry, updateData)
-				.finally(() => registerCategoryMovedHandler(null));
+				.finally(() => {
+					registerCategoryMovedHandler(null);
+					registerCategoryChangedHandler('test', null);
+				});
 
 			// The subtree whose ancestry changed - `findDescendants` includes the node itself
 			expect(onMoved).toHaveBeenCalledWith({ ids: [mockId(1)] });
+			// The contents came along, so the wording a page names it by changed too
+			expect(onChanged).toHaveBeenCalledWith({ ids: [entry.id] });
 			expect(transaction).toHaveBeenCalled();
 			expect(entry.parent).toEqual({ id: updateData.parent_id });
 			// The move lands it in a group it was never ordered against.
@@ -938,9 +950,18 @@ describe('CategoryService', () => {
 
 		mockTreeRepository([getCategoryEntityMock()]);
 
-		await serviceCategory.delete(mockId(1));
+		const onChanged = jest.fn(
+			async (_payload: CategoryChangedPayload) => {},
+		);
+		registerCategoryChangedHandler('test', onChanged);
+
+		await serviceCategory
+			.delete(mockId(1))
+			.finally(() => registerCategoryChangedHandler('test', null));
 
 		expect(mockCategory.query.delete).toHaveBeenCalledWith();
+		// A deleted category drops out of every page that joins it
+		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
 	});
 
 	it('should restore by id', async () => {
@@ -951,9 +972,17 @@ describe('CategoryService', () => {
 		});
 		mockCategory.query.restore.mockReturnThis();
 
-		await serviceCategory.restore(mockId(1));
+		const onChanged = jest.fn(
+			async (_payload: CategoryChangedPayload) => {},
+		);
+		registerCategoryChangedHandler('test', onChanged);
+
+		await serviceCategory
+			.restore(mockId(1))
+			.finally(() => registerCategoryChangedHandler('test', null));
 
 		expect(mockCategory.query.filterById).toHaveBeenCalledWith(mockId(1));
 		expect(mockCategory.query.restore).toHaveBeenCalledWith();
+		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
 	});
 });

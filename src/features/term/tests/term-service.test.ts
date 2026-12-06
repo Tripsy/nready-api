@@ -2,6 +2,10 @@ import { expect, jest } from '@jest/globals';
 import type TermEntity from '@/features/term/term.entity';
 import { TermTypeEnum } from '@/features/term/term.entity';
 import {
+	registerTermChangedHandler,
+	type TermChangedPayload,
+} from '@/features/term/term.hooks';
+import {
 	getTermEntityMock,
 	termOutputPayloads,
 } from '@/features/term/term.mock';
@@ -18,6 +22,7 @@ import {
 	testServiceRestore,
 	testServiceUpdate,
 } from '@/tests/jest-service.setup';
+import { mockId } from '@/tests/mocks/uuid.mock';
 
 describe('TermService', () => {
 	beforeEach(() => {
@@ -143,6 +148,25 @@ describe('TermService', () => {
 		mockTerm.repository,
 		getTermEntityMock(),
 	);
+
+	/*
+	 * A term is a shared word other features join into cached pages by id, so every write that
+	 * changes what a join reads - a rename, a delete, a restore - is announced after it lands.
+	 */
+	it.each([
+		['delete', () => serviceTerm.delete(mockId(1))],
+		['restore', () => serviceTerm.restore(mockId(1))],
+	])('announces the term on %s', async (_name, write) => {
+		mockTerm.query.delete.mockResolvedValue(1);
+		mockTerm.query.restore.mockReturnThis();
+
+		const onChanged = jest.fn(async (_payload: TermChangedPayload) => {});
+		registerTermChangedHandler(onChanged);
+
+		await write().finally(() => registerTermChangedHandler(null));
+
+		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+	});
 
 	testServiceDelete<TermEntity, TermQuery>(mockTerm.query, serviceTerm);
 	testServiceRestore<TermEntity, TermQuery>(mockTerm.query, serviceTerm);

@@ -191,12 +191,14 @@ suffix and a file is picked up automatically:
 **Where a slot lives decides the dependency direction.** Slots are built with the domain-free
 factories in `helpers/hook.helper.ts` - `createNotification` (after commit, logs and swallows),
 `createQuery` (propagates, fallback when empty; also the in-transaction shape),
-`createKeyedProvider` (one per key).
+`createKeyedProvider` (one per key), `createBroadcast` (a notification with one handler per
+owner, for a fact several independent features answer).
 
 - **`<feature>.hooks.ts` - the default.** A slot lives in the feature that *raises* it, and the
   answering feature - which already depends on it - registers from its bootstrap. The coupling
-  then runs along a manifest edge and vanishes with the answering feature. The current slots and
-  who answers each are in `rules/settlement.md`; the chain's design notes are in `invoice.hooks.ts`.
+  then runs along a manifest edge and vanishes with the answering feature. The commerce chain's
+  slots and who answers each are in `rules/settlement.md`, its design notes in `invoice.hooks.ts`;
+  the catalog's cache slots (`term` / `brand` / `category.hooks.ts`) in `rules/database.md` §6.
 - **A provider the raiser itself depends on cannot register** (it would import back): the raiser
   registers it from its own subfolder - `invoice/sources/shipping.source.ts`.
 - **`src/shared/registries/` - polymorphic slots only**, asked by several features of one optional

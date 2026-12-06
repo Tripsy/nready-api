@@ -8,6 +8,7 @@ import BrandEntity, {
 	type BrandType,
 	STATUS_TRANSITIONS,
 } from '@/features/brand/brand.entity';
+import { notifyBrandChanged } from '@/features/brand/brand.hooks';
 import { getBrandRepository } from '@/features/brand/brand.repository';
 import {
 	type BrandValidator,
@@ -114,6 +115,7 @@ export class BrandService {
 		// One clean for the whole operation, after commit - the content rows written above
 		// have no subscriber invalidating the brand's keys. See `cleanEntityCache`
 		await cleanEntityCache(BrandEntity, updatedEntity.id);
+		await notifyBrandChanged({ ids: [updatedEntity.id] });
 
 		return updatedEntity;
 	}
@@ -181,6 +183,7 @@ export class BrandService {
 
 	public async delete(id: EntityId) {
 		await this.repository.createQuery().filterById(id).delete();
+		await notifyBrandChanged({ ids: [id] });
 	}
 
 	/**
@@ -206,6 +209,7 @@ export class BrandService {
 		}
 
 		await this.repository.createQuery().filterById(id).restore();
+		await notifyBrandChanged({ ids: [id] });
 	}
 
 	public findById(id: EntityId, withDeleted: boolean): Promise<BrandEntity> {

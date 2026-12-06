@@ -1,5 +1,6 @@
 import { expect, jest } from '@jest/globals';
 import {
+	createBroadcast,
 	createKeyedProvider,
 	createNotification,
 	createQuery,
@@ -70,6 +71,93 @@ describe('hook.helper', () => {
 
 			hook.register(handler);
 			hook.register(null);
+
+			await hook.notify({ id: mockId(1) });
+
+			expect(handler).not.toHaveBeenCalled();
+		});
+	});
+
+	describe('createBroadcast', () => {
+		it('does nothing when no handler is registered', async () => {
+			const hook = createBroadcast<{ id: EntityId }>('failed');
+
+			await expect(
+				hook.notify({ id: mockId(1) }),
+			).resolves.toBeUndefined();
+		});
+
+		it('hands the payload to every owner', async () => {
+			const hook = createBroadcast<{ id: EntityId }>('failed');
+			const first = jest
+				.fn<(payload: { id: EntityId }) => Promise<void>>()
+				.mockResolvedValue();
+			const second = jest
+				.fn<(payload: { id: EntityId }) => Promise<void>>()
+				.mockResolvedValue();
+
+			hook.register('product', first);
+			hook.register('article', second);
+
+			await hook.notify({ id: mockId(1) });
+
+			expect(first).toHaveBeenCalledWith({ id: mockId(1) });
+			expect(second).toHaveBeenCalledWith({ id: mockId(1) });
+		});
+
+		it('keeps one handler per owner, the last registration winning', async () => {
+			const hook = createBroadcast<{ id: EntityId }>('failed');
+			const replaced = jest
+				.fn<(payload: { id: EntityId }) => Promise<void>>()
+				.mockResolvedValue();
+			const current = jest
+				.fn<(payload: { id: EntityId }) => Promise<void>>()
+				.mockResolvedValue();
+
+			hook.register('product', replaced);
+			hook.register('product', current);
+
+			await hook.notify({ id: mockId(1) });
+
+			expect(replaced).not.toHaveBeenCalled();
+			expect(current).toHaveBeenCalledTimes(1);
+		});
+
+		// The owners are independent - one stale page is no reason to leave another
+		it('runs every handler past a failing one, logging it with its owner', async () => {
+			const hook = createBroadcast<{ id: EntityId }>('failed');
+			const error = new Error('boom');
+			const logged = jest
+				.spyOn(getSystemLogger(), 'error')
+				.mockImplementation(() => undefined);
+			const after = jest
+				.fn<(payload: { id: EntityId }) => Promise<void>>()
+				.mockResolvedValue();
+
+			hook.register('product', async () => {
+				throw error;
+			});
+			hook.register('article', after);
+
+			await expect(
+				hook.notify({ id: mockId(1) }),
+			).resolves.toBeUndefined();
+
+			expect(after).toHaveBeenCalled();
+			expect(logged).toHaveBeenCalledWith(
+				{ err: error, owner: 'product', payload: { id: mockId(1) } },
+				'failed',
+			);
+		});
+
+		it('forgets an owner registered as null', async () => {
+			const hook = createBroadcast<{ id: EntityId }>('failed');
+			const handler = jest
+				.fn<(payload: { id: EntityId }) => Promise<void>>()
+				.mockResolvedValue();
+
+			hook.register('product', handler);
+			hook.register('product', null);
 
 			await hook.notify({ id: mockId(1) });
 

@@ -1,4 +1,4 @@
-import { createNotification } from '@/helpers/hook.helper';
+import { createBroadcast, createNotification } from '@/helpers/hook.helper';
 import type { EntityId } from '@/shared/types/entity-id.type';
 
 /**
@@ -28,3 +28,27 @@ export const registerCategoryMovedHandler = categoryMoved.register;
 
 /** Raised once per move, after commit; nothing without an answering feature. */
 export const notifyCategoryMoved = categoryMoved.notify;
+
+export type CategoryChangedPayload = {
+	/** The categories whose wording or presence changed */
+	ids: EntityId[];
+};
+
+/**
+ * A category's own row seen by a reader changed: its wording (label, slug) was edited, or it was
+ * deleted or restored - a soft-deleted category drops out of every join that names it.
+ *
+ * A broadcast, because two features bake the category into a cached page of their own and
+ * neither depends on the other: `product` names a product's categories on its page, `article`
+ * builds the reader's own URL from its category's slug. Each registers from its bootstrap under
+ * its own name. A move is `notifyCategoryMoved` above - what it changes is the ancestry, which
+ * only `product` reads.
+ */
+const categoryChanged = createBroadcast<CategoryChangedPayload>(
+	'A handler failed for a changed category',
+);
+
+export const registerCategoryChangedHandler = categoryChanged.register;
+
+/** Raised once per write, after commit; nothing without an answering feature. */
+export const notifyCategoryChanged = categoryChanged.notify;

@@ -9,7 +9,10 @@ import CategoryEntity, {
 	type CategoryType,
 	STATUS_TRANSITIONS,
 } from '@/features/category/category.entity';
-import { notifyCategoryMoved } from '@/features/category/category.hooks';
+import {
+	notifyCategoryChanged,
+	notifyCategoryMoved,
+} from '@/features/category/category.hooks';
 import {
 	type CategoryQuery,
 	getCategoryRepository,
@@ -238,6 +241,11 @@ export class CategoryService {
 		// never saves the category row either. See `cleanEntityCache`
 		await cleanEntityCache(CategoryEntity, updatedEntry.id);
 
+		// The wording a product or article page names this category by - see `category.hooks.ts`
+		if (data.contents) {
+			await notifyCategoryChanged({ ids: [updatedEntry.id] });
+		}
+
 		if (hasMoved) {
 			/*
 			 * A move invalidates rows that were never written, so no subscriber speaks for
@@ -435,6 +443,7 @@ export class CategoryService {
 		}
 
 		await this.repository.createQuery().filterById(id).delete();
+		await notifyCategoryChanged({ ids: [id] });
 	}
 
 	public async restore(id: EntityId) {
@@ -464,6 +473,7 @@ export class CategoryService {
 		}
 
 		await this.repository.createQuery().filterById(id).restore();
+		await notifyCategoryChanged({ ids: [id] });
 	}
 
 	/**

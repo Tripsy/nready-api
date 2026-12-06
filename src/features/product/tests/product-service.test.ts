@@ -1,4 +1,5 @@
 import { expect, jest } from '@jest/globals';
+import dataSource from '@/config/data-source.config';
 import type ProductEntity from '@/features/product/product.entity';
 import {
 	ProductCompositionEnum,
@@ -64,6 +65,10 @@ function echoSave(save: unknown): void {
 describe('ProductService', () => {
 	beforeEach(() => {
 		jest.restoreAllMocks();
+
+		// A product write looks up the bundles composed of it (`ProductPageCacheService`); none
+		// by default, so the writes under test reach no database
+		jest.spyOn(dataSource, 'query').mockResolvedValue([]);
 	});
 
 	const mockProduct = createMockRepository<ProductEntity, ProductQuery>();
@@ -452,6 +457,40 @@ describe('ProductService', () => {
 
 			expect(cleans).toEqual([
 				`${cacheProvider.buildKey('product', entity.id.toString())}*`,
+			]);
+		});
+
+		// A bundle's page shows its components' labels and prices, read from their own rows
+		it('drops the pages of the bundles composed of the product', async () => {
+			const entity = getProductEntityMock();
+
+			transactionWith();
+
+			mockProduct.repository.save.mockResolvedValue(entity);
+
+			stubRelationWrites();
+			stubDefinitions();
+
+			const query = jest
+				.spyOn(dataSource, 'query')
+				.mockResolvedValue([
+					{ product_id: mockId(40) },
+					{ product_id: mockId(41) },
+				]);
+			const deleteByIdents = jest.spyOn(cacheProvider, 'deleteByIdents');
+
+			await service.updateDataWithContent(entity, {
+				id: entity.id,
+				availabilities: [],
+			} as never);
+
+			expect(query).toHaveBeenCalledWith(
+				expect.stringContaining('product_bundle_item'),
+				[[entity.id]],
+			);
+			expect(deleteByIdents).toHaveBeenCalledWith('product', [
+				mockId(40),
+				mockId(41),
 			]);
 		});
 

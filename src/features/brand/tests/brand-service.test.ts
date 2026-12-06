@@ -6,6 +6,10 @@ import {
 	BrandTypeEnum,
 } from '@/features/brand/brand.entity';
 import {
+	type BrandChangedPayload,
+	registerBrandChangedHandler,
+} from '@/features/brand/brand.hooks';
+import {
 	brandInputPayloads,
 	brandOutputPayloads,
 	getBrandEntityMock,
@@ -131,6 +135,42 @@ describe('BrandService', () => {
 		serviceBrand,
 		brandInputPayloads.find,
 	);
+
+	/*
+	 * A product page carries its brand's name, so a write that changes what that join reads is
+	 * announced after it lands. A status change is not - no cached page reads it.
+	 */
+	it.each([
+		['delete', () => serviceBrand.delete(mockId(1))],
+		['restore', () => serviceBrand.restore(mockId(1))],
+	])('announces the brand on %s', async (_name, write) => {
+		mockBrand.query.delete.mockResolvedValue(1);
+		mockBrand.query.restore.mockReturnThis();
+		mockBrand.query.firstOrFail.mockResolvedValue({
+			id: mockId(1),
+		} as never);
+		mockBrand.query.first.mockResolvedValue(null);
+
+		const onChanged = jest.fn(async (_payload: BrandChangedPayload) => {});
+		registerBrandChangedHandler(onChanged);
+
+		await write().finally(() => registerBrandChangedHandler(null));
+
+		expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(1)] });
+	});
+
+	it('does not announce a status change', async () => {
+		const onChanged = jest.fn(async (_payload: BrandChangedPayload) => {});
+		registerBrandChangedHandler(onChanged);
+
+		mockBrand.repository.save.mockResolvedValue({ id: mockId(1) } as never);
+
+		await serviceBrand
+			.update({ id: mockId(1) })
+			.finally(() => registerBrandChangedHandler(null));
+
+		expect(onChanged).not.toHaveBeenCalled();
+	});
 
 	testServiceDelete<BrandEntity, BrandQuery>(mockBrand.query, serviceBrand);
 

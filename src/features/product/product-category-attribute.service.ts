@@ -21,6 +21,7 @@ import ProductCategoryAttributeRepository, {
 	type DefinitionWithDepth,
 } from '@/features/product/product-category-attribute.repository';
 import type { ProductCategoryAttributeValidator } from '@/features/product/product-category-attribute.validator';
+import { productPageCacheService } from '@/features/product/product-page-cache.service';
 import ProductVariantAttributeEntity from '@/features/product/product-variant-attribute.entity';
 import { compareIds } from '@/helpers/id.helper';
 import { pickValuesFromObject } from '@/helpers/objects.helper';
@@ -735,22 +736,7 @@ export class ProductCategoryAttributeService {
 		categoryIds: EntityId[],
 	): Promise<void> {
 		await this.cleanLayoutCache();
-
-		if (categoryIds.length === 0) {
-			return;
-		}
-
-		const rows: { product_id: EntityId }[] = await dataSource.query(
-			`SELECT DISTINCT product_id
-			FROM product_category
-			WHERE category_id = ANY($1::uuid[]) AND deleted_at IS NULL`,
-			[categoryIds],
-		);
-
-		await cleanEntityCacheMany(
-			ProductEntity,
-			rows.map((row) => row.product_id),
-		);
+		await productPageCacheService.forCategories(categoryIds);
 	}
 
 	/**

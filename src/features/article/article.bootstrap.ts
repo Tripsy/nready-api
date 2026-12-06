@@ -3,6 +3,7 @@ import ArticleEntity, {
 	ArticleSettingEnum,
 } from '@/features/article/article.entity';
 import { articleService } from '@/features/article/article.service';
+import { registerCategoryChangedHandler } from '@/features/category/category.hooks';
 import {
 	type Participation,
 	ParticipationEnum,
@@ -22,6 +23,9 @@ const SETTING_BY_PARTICIPATION: Record<Participation, ArticleSetting> = {
  *
  * An article that cannot be found answers `false` for everything: the resolver is asked only on
  * the way into a public write, and a soft-deleted article has no page to write to.
+ *
+ * Also answers `category`'s change broadcast: the cached article page names its category and
+ * carries its slug, so a renamed, deleted or restored category drops the pages filed under it.
  */
 export default function registerArticleBootstrap() {
 	registerParticipationResolver(
@@ -33,5 +37,9 @@ export default function registerArticleBootstrap() {
 				? settings[SETTING_BY_PARTICIPATION[participation]]
 				: false;
 		},
+	);
+
+	registerCategoryChangedHandler(ArticleEntity.NAME, ({ ids }) =>
+		articleService.cleanPagesForCategories(ids),
 	);
 }

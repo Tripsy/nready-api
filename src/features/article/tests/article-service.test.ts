@@ -1,4 +1,5 @@
 import { expect, jest } from '@jest/globals';
+import dataSource from '@/config/data-source.config';
 import type ArticleEntity from '@/features/article/article.entity';
 import {
 	type ArticleStatus,
@@ -192,4 +193,36 @@ describe('ArticleService', () => {
 		mockArticle.query,
 		serviceArticle,
 	);
+
+	// The page names its category and builds the reader's URL from the category's slug
+	describe('cleanPagesForCategories', () => {
+		it('drops the pages of the articles filed under the categories', async () => {
+			const query = jest
+				.spyOn(dataSource, 'query')
+				.mockResolvedValue([
+					{ article_id: mockId(30) },
+					{ article_id: mockId(31) },
+				]);
+			const deleteByIdents = jest.spyOn(cacheProvider, 'deleteByIdents');
+
+			await serviceArticle.cleanPagesForCategories([mockId(5)]);
+
+			expect(query).toHaveBeenCalledWith(
+				expect.stringContaining('article_category'),
+				[[mockId(5)]],
+			);
+			expect(deleteByIdents).toHaveBeenCalledWith('article', [
+				mockId(30),
+				mockId(31),
+			]);
+		});
+
+		it('resolves nothing for no categories', async () => {
+			const query = jest.spyOn(dataSource, 'query');
+
+			await serviceArticle.cleanPagesForCategories([]);
+
+			expect(query).not.toHaveBeenCalled();
+		});
+	});
 });

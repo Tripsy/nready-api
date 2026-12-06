@@ -4,6 +4,7 @@ import { lang } from '@/config/message.setup';
 import { CustomError } from '@/exceptions';
 import type { TermType } from '@/features/term/term.entity';
 import TermEntity, { TermTypeEnum } from '@/features/term/term.entity';
+import { notifyTermChanged } from '@/features/term/term.hooks';
 import { getTermRepository } from '@/features/term/term.repository';
 import {
 	paramsUpdateList,
@@ -112,6 +113,7 @@ export class TermService {
 		const saved = await this.repository.save(data);
 
 		await cleanEntityCache(TermEntity, saved.id);
+		await notifyTermChanged({ ids: [saved.id] });
 
 		return saved;
 	}
@@ -159,16 +161,23 @@ export class TermService {
 		// One clean for the whole operation, after commit - the content rows written above
 		// have no subscriber invalidating the term's keys. See `cleanEntityCache`
 		await cleanEntityCache(TermEntity, updatedEntity.id);
+		await notifyTermChanged({ ids: [updatedEntity.id] });
 
 		return updatedEntity;
 	}
 
+	/**
+	 * A soft-deleted term drops out of every join that names it, so a delete and a restore
+	 * change what a cached page reads as much as a rename does - see `term.hooks.ts`.
+	 */
 	public async delete(id: EntityId) {
 		await this.repository.createQuery().filterById(id).delete();
+		await notifyTermChanged({ ids: [id] });
 	}
 
 	public async restore(id: EntityId) {
 		await this.repository.createQuery().filterById(id).restore();
+		await notifyTermChanged({ ids: [id] });
 	}
 
 	public findById(id: EntityId, withDeleted: boolean): Promise<TermEntity> {
