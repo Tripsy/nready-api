@@ -126,6 +126,25 @@ class BrandController extends BaseController {
 		res.json(res.locals.output);
 	});
 
+	public replace = asyncHandler(async (req: Request, res: Response) => {
+		this.policy.canReplace(res.locals.auth);
+
+		const data = this.validate(
+			this.validator.replace,
+			{
+				...req.body,
+				id: req.params.id,
+			},
+			res,
+		);
+
+		await this.brandService.replace(data.id, data.replacement_id);
+
+		res.locals.output.message(lang('brand.success.replace'));
+
+		res.json(res.locals.output);
+	});
+
 	public find = asyncHandler(async (req: Request, res: Response) => {
 		this.policy.canFind(res.locals.auth);
 

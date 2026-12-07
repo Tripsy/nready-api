@@ -4,11 +4,14 @@
 		"invalid_slug": "Invalid slug",
 		"invalid_brand_type": "Invalid type",
 		"invalid_description": "Invalid description",
-		"invalid_ids_provided": "Invalid ids provided for ordering"
+		"invalid_ids_provided": "Invalid ids provided for ordering",
+		"invalid_replacement_id": "Invalid replacement brand"
 	},
 	"error": {
 		"not_found": "Brand not found",
-		"already_exists": "Another brand already set with this name / type"
+		"already_exists": "Another brand already set with this name / type",
+		"replace_same": "A brand cannot replace itself",
+		"replace_type_mismatch": "A brand can only be replaced by one of the same type"
 	},
 	"success": {
 		"create": "Brand created successfully",
@@ -16,7 +19,8 @@
 		"delete": "Brand deleted successfully",
 		"restore": "Brand restored successfully",
 		"status_update": "Brand status updated successfully",
-		"order_update": "Brand order updated successfully"
+		"order_update": "Brand order updated successfully",
+		"replace": "Brand replaced successfully"
 	},
 	"history": {
 		"created": "Brand #{{entity_id}} created by user #{{auth_id}}",

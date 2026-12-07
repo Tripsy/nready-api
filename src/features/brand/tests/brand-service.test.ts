@@ -175,4 +175,52 @@ describe('BrandService', () => {
 	testServiceDelete<BrandEntity, BrandQuery>(mockBrand.query, serviceBrand);
 
 	testServiceRestore<BrandEntity, BrandQuery>(mockBrand.query, serviceBrand);
+
+	describe('replace', () => {
+		it('refuses to replace a brand with itself', async () => {
+			const findById = jest.spyOn(serviceBrand, 'findById');
+
+			await expect(
+				serviceBrand.replace(mockId(1), mockId(1)),
+			).rejects.toThrow('brand.error.replace_same');
+
+			expect(findById).not.toHaveBeenCalled();
+		});
+
+		// The product pages carry the brand's name and are keyed apart from the product rows
+		// `replaceEntity` re-points, so only the notification reaches them
+		it('announces the replacement, which now owns the moved products', async () => {
+			jest.spyOn(serviceBrand, 'findById')
+				.mockResolvedValueOnce({
+					...getBrandEntityMock(),
+					id: mockId(2),
+				})
+				.mockResolvedValueOnce({
+					...getBrandEntityMock(),
+					id: mockId(3),
+				});
+
+			const softRemove = jest.fn(async (_entry: unknown) => undefined);
+
+			setupTransactionMock({
+				find: jest.fn(async () => []),
+				save: jest.fn(),
+				softRemove,
+			});
+
+			const onChanged = jest.fn(
+				async (_payload: BrandChangedPayload) => {},
+			);
+			registerBrandChangedHandler(onChanged);
+
+			await serviceBrand
+				.replace(mockId(2), mockId(3))
+				.finally(() => registerBrandChangedHandler(null));
+
+			expect(softRemove).toHaveBeenCalledWith(
+				expect.objectContaining({ id: mockId(2) }),
+			);
+			expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(3)] });
+		});
+	});
 });
