@@ -1,4 +1,9 @@
-import type { EntityTarget, ObjectLiteral } from 'typeorm';
+import {
+	type EntityManager,
+	type EntityTarget,
+	type ObjectLiteral,
+	QueryFailedError,
+} from 'typeorm';
 import dataSource from '@/config/data-source.config';
 import { eventEmitter } from '@/config/event.config';
 import { lang } from '@/config/message.setup';
@@ -144,8 +149,49 @@ function getReferences(
 }
 
 /**
+ * Re-points one soft-deleted row inside its own savepoint. A unique index that is not partial on
+ * `deleted_at IS NULL` covers deleted rows too, and can clash here: the deleted row is typically
+ * a duplicate already merged into a live row the replacement holds. That row stays on the
+ * replaced entry instead - restoring it would collide with the live one anyway - so the merge
+ * itself goes through.
+ *
+ * @returns whether the row was moved
+ */
+async function repointDeleted(
+	manager: EntityManager,
+	reference: { target: EntityTarget<ObjectLiteral>; column: string },
+	row: ObjectLiteral,
+	replacementId: EntityId,
+): Promise<boolean> {
+	try {
+		// Nested in the outer transaction, so TypeORM issues a SAVEPOINT: a violation rolls
+		// back this row alone, not the merge
+		await manager.transaction((nested) =>
+			nested.getRepository(reference.target).save({
+				...row,
+				[reference.column]: replacementId,
+			}),
+		);
+
+		return true;
+	} catch (error) {
+		// `RepositoryAbstract.isUniqueViolation` imports this module, so the check is inline
+		if (
+			error instanceof QueryFailedError &&
+			(error.driverError as { code?: string } | undefined)?.code ===
+				'23505'
+		) {
+			return false;
+		}
+
+		throw error;
+	}
+}
+
+/**
  * Merges a duplicate row into `replacementId`: every row pointing at `entry` (soft-deleted ones
- * included, so a restored row does not come back holding a dead reference) is re-pointed, then
+ * included, so a restored row does not come back holding a dead reference - except one a
+ * unique index refuses, see `repointDeleted`) is re-pointed, then
  * `entry` is soft-deleted. One transaction, so a failure leaves both rows as they were. The
  * caller has already checked that the two rows exist and may be merged.
  *
@@ -181,16 +227,30 @@ export async function replaceEntity(
 				continue;
 			}
 
+			const live = rows.filter((row) => row.deleted_at == null);
+			const deleted = rows.filter((row) => row.deleted_at != null);
+
+			// A live row that clashes is a real conflict: it fails the whole merge
 			await repository.save(
-				rows.map((row) => ({
+				live.map((row) => ({
 					...row,
 					[reference.column]: replacementId,
 				})),
 			);
 
+			const moved = [...live];
+
+			for (const row of deleted) {
+				if (
+					await repointDeleted(manager, reference, row, replacementId)
+				) {
+					moved.push(row);
+				}
+			}
+
 			touched.set(reference.target, [
 				...(touched.get(reference.target) ?? []),
-				...rows.map((row) => row.id as EntityId),
+				...moved.map((row) => row.id as EntityId),
 			]);
 		}
 

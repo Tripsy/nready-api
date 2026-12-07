@@ -148,6 +148,10 @@ export function setupTransactionMock(repository?: unknown) {
 		// Deliberately loose: a test may override this with a bespoke repository stub
 		// (see `BrandService.updateOrder`), which is not a full TypeORM `Repository`.
 		getRepository: jest.fn(() => repository) as jest.Mock,
+		// A nested transaction is a savepoint on the same connection, so it reuses this manager
+		transaction: jest.fn(
+			async (cb: (nested: unknown) => Promise<unknown>) => cb(manager),
+		) as jest.Mock,
 	};
 
 	const transaction = jest
