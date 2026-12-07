@@ -40,6 +40,7 @@ const validatorMessages = [
 	'invalid_code',
 	'invalid_parent_id',
 	'required_parent_id',
+	'invalid_replacement_id',
 ] as const;
 
 export class PlaceValidator extends BaseValidator<typeof validatorMessages> {
@@ -143,6 +144,13 @@ export class PlaceValidator extends BaseValidator<typeof validatorMessages> {
 
 	readonly restore = z.object({
 		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
+	});
+
+	readonly replace = z.object({
+		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
+		replacement_id: this.validateId(
+			this.getMessage('invalid_replacement_id'),
+		),
 	});
 
 	readonly find = this.validateFind({

@@ -66,6 +66,13 @@ export type CommentPostedEventPayload = {
 	language: string;
 };
 
+/** A row merged into another by `replaceEntity`; `entity` is the entity's `NAME`. */
+export type EntityReplacedEventPayload = {
+	entity: string;
+	id: EntityId;
+	replacement_id: EntityId;
+};
+
 export type UserRegisteredEventPayload = Partial<UserEntity> & {
 	id: EntityId;
 	name: string;
@@ -77,6 +84,7 @@ export type UserRegisteredEventPayload = Partial<UserEntity> & {
 type Events = {
 	history: LogHistoryEventPayload;
 	entityRemoved: EntityRemovedEventPayload;
+	entityReplaced: EntityReplacedEventPayload;
 	complaintFiled: ComplaintFiledEventPayload;
 	commentPosted: CommentPostedEventPayload;
 	userRegistered: UserRegisteredEventPayload;

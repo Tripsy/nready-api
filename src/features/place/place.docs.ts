@@ -188,6 +188,34 @@ export const docs: Record<keyof typeof placeController, ApiInputDocumentation> =
 				},
 			},
 		}),
+		replace: helperApiInputDocumentation({
+			description: 'Merge a duplicate place into another',
+			withBearerAuth: true,
+			success: {
+				status: 200,
+				description: 'Place replaced successfully',
+			},
+			withAuthErrors: true,
+			withErrors: [400, 404, 422],
+			request: {
+				notes: 'Takes update and delete permission. Every address in the place and every place under it is re-pointed at the replacement, then the place is soft-deleted; its translations stay with it. Both places must exist, be live and share a type - the same id twice or a type mismatch answers 400',
+				params: {
+					id: {
+						type: 'string',
+						required: true,
+						condition: 'the duplicate, deleted by the merge',
+					},
+				},
+				body: {
+					replacement_id: {
+						type: 'string',
+						required: true,
+						condition: 'the place that is kept',
+					},
+				},
+				sample: { replacement_id: getPlaceEntityMock().id },
+			},
+		}),
 		find: helperApiInputDocumentation({
 			description: 'Get places',
 			withBearerAuth: true,
