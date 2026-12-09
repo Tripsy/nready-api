@@ -19,6 +19,7 @@
 		"not_found": "Subscription not found",
 		"plan_already_exists": "This variant already has a subscription plan",
 		"variant_not_found": "Variant not found",
+		"variant_physical": "A subscription plan can only be set on a digital product or a service - a renewal bills the period but ships nothing",
 		"order_line_not_found": "Order line not found",
 		"order_not_found": "Order not found",
 		"order_not_subscribable": "A subscription starts only from an order that is {{statuses}}",

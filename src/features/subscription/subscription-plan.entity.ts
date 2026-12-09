@@ -48,6 +48,12 @@ const ENTITY_TABLE_NAME = 'subscription_plan';
  * the plan would be one the first period never charges and that drifts from the catalog. The
  * subscription copies the figure off that order line, and renewals bill at the copy.
  *
+ * **Digital products and services only.** A renewal raises a `subscription` invoice and nothing
+ * else - no delivery, no stock reservation, no shipping fee - so a plan on a `physical` product
+ * would bill every period and ship once. `SubscriptionPlanService` refuses one on create, restore
+ * and activation, and leaves it out when an order starts subscriptions, since the product's `type`
+ * can still change after the plan is made.
+ *
  * One live plan per variant (`IDX_subscription_plan_variant_id`), so a variant names its plan
  * unambiguously when an order is confirmed. A monthly and a yearly plan of one product are two
  * variants.

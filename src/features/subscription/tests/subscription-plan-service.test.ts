@@ -1,6 +1,10 @@
 import { expect, jest } from '@jest/globals';
-import { type EntityManager, In, QueryFailedError } from 'typeorm';
+import { type EntityManager, QueryFailedError } from 'typeorm';
 import dataSource from '@/config/data-source.config';
+import {
+	type ProductType,
+	ProductTypeEnum,
+} from '@/features/product/product.entity';
 import SubscriptionPlanEntity, {
 	type SubscriptionPlanStatus,
 	SubscriptionPlanStatusEnum,
@@ -22,10 +26,16 @@ import {
 } from '@/tests/jest-service.setup';
 import { mockId } from '@/tests/mocks/uuid.mock';
 
-/** `assertVariantExists` reads the variant through the data source, never initialized under `test`. */
-function mockVariantExists(exists: boolean) {
+/**
+ * `assertVariantSubscribable` reads the variant and its product's type through the data source,
+ * never initialized under `test`. `null` stands for a variant that does not exist.
+ */
+function mockVariant(type: ProductType | null) {
 	jest.spyOn(dataSource, 'getRepository').mockReturnValue({
-		exists: async () => exists,
+		findOne: async () =>
+			type === null
+				? null
+				: { id: mockId(2), product: { id: mockId(3), type: type } },
 	} as never);
 }
 
@@ -44,7 +54,7 @@ describe('SubscriptionPlanService', () => {
 	describe('create', () => {
 		// Offered only once set up, through the status route
 		it('stores a new plan as a draft', async () => {
-			mockVariantExists(true);
+			mockVariant(ProductTypeEnum.DIGITAL);
 			mockPlan.query.first.mockResolvedValue(null);
 			mockPlan.repository.save.mockImplementation(
 				(async (entry: SubscriptionPlanEntity) => entry) as never,
@@ -61,7 +71,7 @@ describe('SubscriptionPlanService', () => {
 		});
 
 		it('refuses a variant that does not exist', async () => {
-			mockVariantExists(false);
+			mockVariant(null);
 
 			await expect(
 				service.create(subscriptionPlanOutputPayloads.create),
@@ -69,8 +79,33 @@ describe('SubscriptionPlanService', () => {
 			expect(mockPlan.repository.save).not.toHaveBeenCalled();
 		});
 
+		it.each([ProductTypeEnum.DIGITAL, ProductTypeEnum.SERVICE])(
+			'accepts a variant of a %s product',
+			async (type) => {
+				mockVariant(type);
+				mockPlan.query.first.mockResolvedValue(null);
+				mockPlan.repository.save.mockImplementation(
+					(async (entry: SubscriptionPlanEntity) => entry) as never,
+				);
+
+				await expect(
+					service.create(subscriptionPlanOutputPayloads.create),
+				).resolves.toBeDefined();
+			},
+		);
+
+		// A renewal bills the period and ships nothing
+		it('refuses a variant of a physical product', async () => {
+			mockVariant(ProductTypeEnum.PHYSICAL);
+
+			await expect(
+				service.create(subscriptionPlanOutputPayloads.create),
+			).rejects.toThrow('subscription.error.variant_physical');
+			expect(mockPlan.repository.save).not.toHaveBeenCalled();
+		});
+
 		it('refuses a variant that already has a live plan', async () => {
-			mockVariantExists(true);
+			mockVariant(ProductTypeEnum.DIGITAL);
 			mockPlan.query.first.mockResolvedValue(
 				getSubscriptionPlanEntityMock(),
 			);
@@ -83,7 +118,7 @@ describe('SubscriptionPlanService', () => {
 
 		// Two requests can both pass the check; the partial unique index settles it
 		it('answers a unique violation from a race with the same 409', async () => {
-			mockVariantExists(true);
+			mockVariant(ProductTypeEnum.DIGITAL);
 			mockPlan.query.first.mockResolvedValue(null);
 			mockPlan.repository.save.mockRejectedValue(
 				new QueryFailedError('INSERT', [], { code: '23505' } as never),
@@ -120,6 +155,10 @@ describe('SubscriptionPlanService', () => {
 	});
 
 	describe('updateStatus', () => {
+		beforeEach(() => {
+			mockVariant(ProductTypeEnum.DIGITAL);
+		});
+
 		testServiceUpdateStatus<SubscriptionPlanEntity, SubscriptionPlanStatus>(
 			service,
 			mockPlan.repository,
@@ -161,9 +200,40 @@ describe('SubscriptionPlanService', () => {
 				expect(mockPlan.repository.save).not.toHaveBeenCalled();
 			}
 		});
+
+		// The product's type may have changed since the plan was made
+		it('refuses to offer a plan whose product is now physical', async () => {
+			mockVariant(ProductTypeEnum.PHYSICAL);
+			const entry = getSubscriptionPlanEntityMock(
+				SubscriptionPlanStatusEnum.INACTIVE,
+			);
+
+			await expect(
+				service.updateStatus(entry, SubscriptionPlanStatusEnum.ACTIVE),
+			).rejects.toThrow('subscription.error.variant_physical');
+			expect(entry.status).toBe(SubscriptionPlanStatusEnum.INACTIVE);
+			expect(mockPlan.repository.save).not.toHaveBeenCalled();
+		});
+
+		it('withdraws a plan whatever its product is', async () => {
+			mockVariant(ProductTypeEnum.PHYSICAL);
+			const entry = getSubscriptionPlanEntityMock();
+			mockPlan.repository.save.mockResolvedValue(entry);
+
+			await expect(
+				service.updateStatus(
+					entry,
+					SubscriptionPlanStatusEnum.INACTIVE,
+				),
+			).resolves.toBeUndefined();
+		});
 	});
 
 	describe('restore', () => {
+		beforeEach(() => {
+			mockVariant(ProductTypeEnum.DIGITAL);
+		});
+
 		testServiceRestore<SubscriptionPlanEntity, SubscriptionPlanQuery>(
 			mockPlan.query,
 			service,
@@ -186,23 +256,42 @@ describe('SubscriptionPlanService', () => {
 			);
 			expect(mockPlan.query.restore).not.toHaveBeenCalled();
 		});
+
+		it('refuses a plan whose product is now physical', async () => {
+			mockVariant(ProductTypeEnum.PHYSICAL);
+			mockPlan.query.firstOrFail.mockResolvedValue(
+				getSubscriptionPlanEntityMock(),
+			);
+
+			await expect(service.restore(mockId(1))).rejects.toThrow(
+				'subscription.error.variant_physical',
+			);
+			expect(mockPlan.query.restore).not.toHaveBeenCalled();
+		});
 	});
 
 	describe('findByVariantIds', () => {
 		function managerReturning(plans: SubscriptionPlanEntity[]) {
-			const find = jest.fn(async (_options: unknown) => plans);
+			const builder = {
+				innerJoin: jest.fn((..._args: unknown[]) => builder),
+				where: jest.fn((..._args: unknown[]) => builder),
+				andWhere: jest.fn((..._args: unknown[]) => builder),
+				getMany: jest.fn(async () => plans),
+			};
 
 			return {
-				find: find,
+				builder: builder,
 				manager: {
-					getRepository: () => ({ find: find }),
+					getRepository: () => ({
+						createQueryBuilder: () => builder,
+					}),
 				} as unknown as EntityManager,
 			};
 		}
 
 		it('asks for the given statuses only, keyed by variant', async () => {
 			const plan = getSubscriptionPlanEntityMock();
-			const { find, manager } = managerReturning([plan]);
+			const { builder, manager } = managerReturning([plan]);
 
 			const result = await service.findByVariantIds(
 				[plan.variant_id],
@@ -210,17 +299,35 @@ describe('SubscriptionPlanService', () => {
 				manager,
 			);
 
-			expect(find).toHaveBeenCalledWith({
-				where: {
-					variant_id: In([plan.variant_id]),
-					status: In([SubscriptionPlanStatusEnum.ACTIVE]),
-				},
-			});
+			expect(builder.where).toHaveBeenCalledWith(
+				'plan.variant_id IN (:...variantIds)',
+				{ variantIds: [plan.variant_id] },
+			);
+			expect(builder.andWhere).toHaveBeenCalledWith(
+				'plan.status IN (:...statuses)',
+				{ statuses: [SubscriptionPlanStatusEnum.ACTIVE] },
+			);
 			expect(result.get(plan.variant_id)).toBe(plan);
 		});
 
+		// A product switched to physical after its plan was made starts nothing new
+		it('leaves out the plans of physical products', async () => {
+			const { builder, manager } = managerReturning([]);
+
+			await service.findByVariantIds(
+				[mockId(2)],
+				[SubscriptionPlanStatusEnum.ACTIVE],
+				manager,
+			);
+
+			expect(builder.andWhere).toHaveBeenCalledWith(
+				'product.type != :physical',
+				{ physical: ProductTypeEnum.PHYSICAL },
+			);
+		});
+
 		it('reads nothing for no variants', async () => {
-			const { find, manager } = managerReturning([]);
+			const { builder, manager } = managerReturning([]);
 
 			const result = await service.findByVariantIds(
 				[],
@@ -228,7 +335,7 @@ describe('SubscriptionPlanService', () => {
 				manager,
 			);
 
-			expect(find).not.toHaveBeenCalled();
+			expect(builder.getMany).not.toHaveBeenCalled();
 			expect(result.size).toBe(0);
 		});
 	});

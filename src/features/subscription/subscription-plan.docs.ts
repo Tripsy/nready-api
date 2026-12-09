@@ -69,7 +69,7 @@ export const docs: Record<
 		withAuthErrors: true,
 		withErrors: [404, 409, 422],
 		request: {
-			notes: `One live plan per variant (409). ${termsNote}. Once a plan is active, confirming an order holding its variant starts a subscription per line`,
+			notes: `One live plan per variant (409), and only on a digital product or a service (409) - a renewal bills the period but ships nothing. ${termsNote}. Once a plan is active, confirming an order holding its variant starts a subscription per line`,
 			body: {
 				variant_id: { type: 'string', required: true },
 				interval_unit: {
@@ -152,7 +152,7 @@ export const docs: Record<
 		withAuthErrors: true,
 		withErrors: [400, 404, 409],
 		request: {
-			notes: `A new plan is a \`${SubscriptionPlanStatusEnum.DRAFT}\`. Only an \`${SubscriptionPlanStatusEnum.ACTIVE}\` plan starts a subscription when an order is confirmed; an \`${SubscriptionPlanStatusEnum.INACTIVE}\` one starts none but can still be started from by hand, and a draft cannot. Running subscriptions are not affected. Allowed moves: ${Object.entries(
+			notes: `A new plan is a \`${SubscriptionPlanStatusEnum.DRAFT}\`. Only an \`${SubscriptionPlanStatusEnum.ACTIVE}\` plan starts a subscription when an order is confirmed; an \`${SubscriptionPlanStatusEnum.INACTIVE}\` one starts none but can still be started from by hand, and a draft cannot. Activating re-checks that the product is not physical (409). Running subscriptions are not affected. Allowed moves: ${Object.entries(
 				STATUS_TRANSITIONS,
 			)
 				.map(([from, to]) => `${from} -> ${to.join(', ') || '(final)'}`)
@@ -191,7 +191,7 @@ export const docs: Record<
 		withAuthErrors: true,
 		withErrors: [404, 409],
 		request: {
-			notes: 'A restored plan claims its variant again - 409 when another plan took it meanwhile',
+			notes: 'A restored plan claims its variant again - 409 when another plan took it meanwhile, or when its product is now physical',
 			params: idParams,
 		},
 	}),

@@ -7,6 +7,10 @@ import {
 import { runSeedFile } from '@/database/seed/seed.runner';
 import OrderEntity, { OrderStatusEnum } from '@/features/order/order.entity';
 import OrderLineEntity from '@/features/order/order-line.entity';
+import ProductEntity, {
+	ProductTypeEnum,
+} from '@/features/product/product.entity';
+import ProductVariantEntity from '@/features/product/product-variant.entity';
 import SubscriptionPlanEntity, {
 	type SubscriptionIntervalUnit,
 	SubscriptionIntervalUnitEnum,
@@ -51,9 +55,10 @@ const TERMS: readonly {
  * Demo subscription plans, on variants the demo orders already sold - so `subscription.seed.ts`
  * finds confirmed lines to start subscriptions from.
  *
- * The demo catalog holds physical goods only, so a plan here stands for a recurring refill or box:
- * each period is billed, nothing ships with it. A project selling digital goods or services puts
- * its plans on those variants instead.
+ * Only on `digital` and `service` products (the cloud backup, security suite and IT support
+ * `product.seed.ts` curates): a renewal bills the period and ships nothing, so
+ * `SubscriptionPlanService` refuses a plan on goods. With none of them on an accepted order there
+ * are no candidates and nothing is inserted.
  *
  * The natural key is the variant (one live plan per variant, `IDX_subscription_plan_variant_id`):
  * candidate `index` is the `index`-th variant, by id, sold on a confirmed or completed order. A
@@ -113,14 +118,20 @@ export const subscriptionPlanSeed: SeedDefinition = {
 };
 
 /**
- * The variants sold on accepted orders, by id - a line priced on its own, so a bundle header
- * (`price: 0`) and its components (`parent_id`) are left out.
+ * The variants of non-physical products sold on accepted orders, by id - a line priced on its own,
+ * so a bundle header (`price: 0`) and its components (`parent_id`) are left out.
  */
 async function findSoldVariants(manager: EntityManager): Promise<EntityId[]> {
 	const rows = await manager
 		.getRepository(OrderLineEntity)
 		.createQueryBuilder('line')
 		.innerJoin(OrderEntity, 'placed', 'placed.id = line.order_id')
+		.innerJoin(
+			ProductVariantEntity,
+			'variant',
+			'variant.id = line.variant_id',
+		)
+		.innerJoin(ProductEntity, 'product', 'product.id = variant.product_id')
 		.select('DISTINCT line.variant_id', 'variant_id')
 		.where('placed.status IN (:...statuses)', {
 			statuses: [OrderStatusEnum.CONFIRMED, OrderStatusEnum.COMPLETED],
@@ -128,6 +139,9 @@ async function findSoldVariants(manager: EntityManager): Promise<EntityId[]> {
 		.andWhere('placed.deleted_at IS NULL')
 		.andWhere('line.parent_id IS NULL')
 		.andWhere('line.price > 0')
+		.andWhere('product.type != :physical', {
+			physical: ProductTypeEnum.PHYSICAL,
+		})
 		.orderBy('line.variant_id', 'ASC')
 		.getRawMany<{ variant_id: EntityId }>();
 

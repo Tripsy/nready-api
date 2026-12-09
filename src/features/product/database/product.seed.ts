@@ -13,11 +13,13 @@ import CategoryContentEntity from '@/features/category/category-content.entity';
 import ProductEntity, {
 	ProductCompositionEnum,
 	ProductSaleStatusEnum,
+	type ProductType,
 	ProductTypeEnum,
 	ProductUnitEnum,
 	type ProductVatCategory,
 	ProductVatCategoryEnum,
 	ProductWorkflowEnum,
+	UNITS_BY_TYPE,
 } from '@/features/product/product.entity';
 import ProductAttributeEntity from '@/features/product/product-attribute.entity';
 import ProductAvailabilityEntity from '@/features/product/product-availability.entity';
@@ -628,6 +630,11 @@ type CuratedProduct = {
 	/** Romanian wording, so the language switcher has a second row to render. */
 	ro: { slug: string; label: string; description: string };
 	category_slug: string;
+	/**
+	 * Omitted for goods. A `digital` or `service` product is what `subscription-plan.seed.ts` puts
+	 * its plans on - a renewal ships nothing. Its unit is the first `UNITS_BY_TYPE` allows.
+	 */
+	type?: ProductType;
 	/** Omitted for goods; see `DEFAULT_VAT_CATEGORY`. */
 	vat_category?: ProductVatCategory;
 	brand?: string;
@@ -1286,6 +1293,59 @@ const CURATED: readonly CuratedProduct[] = [
 			},
 		],
 	},
+	/*
+	 * Products that do not ship - the only kind a subscription plan may be set on. Untracked: no
+	 * stock is received for them, so the order seed can sell them from any site.
+	 */
+	{
+		slug: 'cloud-backup',
+		label: 'Cloud Backup',
+		description:
+			'Encrypted off-site backup for laptops and phones, restored from any browser.',
+		ro: {
+			slug: 'backup-in-cloud',
+			label: 'Backup in Cloud',
+			description:
+				'Backup criptat in afara biroului pentru laptopuri si telefoane, restaurat din orice browser.',
+		},
+		category_slug: 'electronics',
+		type: ProductTypeEnum.DIGITAL,
+		tags: ['New Arrival'],
+		variants: [
+			{ sku: 'CLB-1TB', prices: { RON: 49, EUR: 9.9 } },
+			{ sku: 'CLB-5TB', prices: { RON: 149, EUR: 29.9 } },
+		],
+	},
+	{
+		slug: 'shield-security-suite',
+		label: 'Shield Security Suite',
+		description:
+			'Antivirus, firewall and password manager for up to five devices.',
+		ro: {
+			slug: 'suita-securitate-shield',
+			label: 'Suita de Securitate Shield',
+			description:
+				'Antivirus, firewall si manager de parole pentru pana la cinci dispozitive.',
+		},
+		category_slug: 'electronics',
+		type: ProductTypeEnum.DIGITAL,
+		variants: [{ sku: 'SHD-5DEV', prices: { RON: 199, EUR: 39.9 } }],
+	},
+	{
+		slug: 'remote-it-support',
+		label: 'Remote IT Support',
+		description:
+			'An hour of remote help from a technician - setup, updates and troubleshooting.',
+		ro: {
+			slug: 'suport-it-la-distanta',
+			label: 'Suport IT la Distanta',
+			description:
+				'O ora de ajutor la distanta de la un tehnician - configurare, actualizari si depanare.',
+		},
+		category_slug: 'electronics',
+		type: ProductTypeEnum.SERVICE,
+		variants: [{ sku: 'ITS-1H', prices: { RON: 120, EUR: 24 } }],
+	},
 ];
 
 /** The money columns the seed writes, worked out from the shelf figures in `CURATED`. */
@@ -1704,16 +1764,17 @@ export const productSeed: SeedDefinition = {
 			}
 
 			const isBundle = entry.bundle !== undefined;
+			const type = entry.type ?? ProductTypeEnum.PHYSICAL;
 
 			const product = await productRepository.save(
 				productRepository.create({
 					workflow: entry.workflow ?? ProductWorkflowEnum.READY,
 					sale_status: ProductSaleStatusEnum.AVAILABLE,
-					type: ProductTypeEnum.PHYSICAL,
+					type: type,
 					composition: isBundle
 						? ProductCompositionEnum.BUNDLE
 						: ProductCompositionEnum.SIMPLE,
-					unit: ProductUnitEnum.PIECE,
+					unit: UNITS_BY_TYPE[type][0],
 					vat_category: entry.vat_category ?? DEFAULT_VAT_CATEGORY,
 					// A bundle names no brand: what it contains comes from several of them
 					brand_id: isBundle

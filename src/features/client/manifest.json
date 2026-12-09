@@ -12,6 +12,7 @@
 		"cart",
 		"client-address",
 		"client-ledger",
-		"order-return"
+		"order-return",
+		"subscription"
 	]
 }

@@ -138,6 +138,10 @@ price; `status` `draft` -> `active` <-> `inactive`, a new plan starting as a dra
 `subscription` per order line, and `subscription_evidence`, one row per collection
 attempt.
 
+- **Plans are for `digital` / `service` products only.** A renewal raises a `subscription` invoice
+  and nothing else - no delivery, no reservation, no shipping fee. `SubscriptionPlanService` refuses
+  a `physical` product on create, restore and activation, and `findByVariantIds` leaves one out, so
+  a product switched to `physical` later starts no new subscription.
 - **Started** when an order is confirmed (the slot above), or by hand (`POST /subscriptions`,
   order `confirmed` / `completed`, the variant's plan `active` or `inactive` - never a `draft`). Either way the order is
   locked and one live subscription per order line is enforced. The terms are **copied** at start:

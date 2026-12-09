@@ -1,8 +1,15 @@
 {
 	"name": "subscription",
-	"version": "1.3.0",
+	"version": "1.4.0",
 	"relativePath": "/subscription",
 	"entities": ["subscription-plan", "subscription", "subscription-evidence"],
-	"depends_on": ["user", "product", "order", "invoice", "document-series"],
+	"depends_on": [
+		"user",
+		"client",
+		"product",
+		"order",
+		"invoice",
+		"document-series"
+	],
 	"required_by": ["article"]
 }

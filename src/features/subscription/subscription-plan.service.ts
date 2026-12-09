@@ -1,7 +1,10 @@
-import { type EntityManager, In } from 'typeorm';
+import type { EntityManager } from 'typeorm';
 import dataSource from '@/config/data-source.config';
 import { lang } from '@/config/message.setup';
 import { CustomError, NotFoundError } from '@/exceptions';
+import ProductEntity, {
+	ProductTypeEnum,
+} from '@/features/product/product.entity';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
 import SubscriptionPlanEntity, {
 	STATUS_TRANSITIONS,
@@ -43,7 +46,7 @@ export class SubscriptionPlanService {
 	public async create(
 		data: ValidatorOutput<SubscriptionPlanValidator, 'create'>,
 	): Promise<SubscriptionPlanEntity> {
-		await this.assertVariantExists(data.variant_id);
+		await this.assertVariantSubscribable(data.variant_id);
 		await this.assertVariantFree(data.variant_id);
 
 		try {
@@ -90,6 +93,9 @@ export class SubscriptionPlanService {
 	 *
 	 * Moves no subscription: the running ones renew on what they copied, whatever the plan's
 	 * status. Only the confirmed orders still to come read it.
+	 *
+	 * Offering a plan re-checks its variant: the product's `type` can change after the plan was
+	 * made, and a plan is only offered on something that does not ship.
 	 */
 	public async updateStatus(
 		entry: SubscriptionPlanEntity,
@@ -100,6 +106,10 @@ export class SubscriptionPlanService {
 			entry.status,
 			newStatus,
 		);
+
+		if (newStatus === SubscriptionPlanStatusEnum.ACTIVE) {
+			await this.assertVariantSubscribable(entry.variant_id);
+		}
 
 		entry.status = newStatus;
 
@@ -123,6 +133,7 @@ export class SubscriptionPlanService {
 	public async restore(id: EntityId): Promise<void> {
 		const entry = await this.findById(id, true);
 
+		await this.assertVariantSubscribable(entry.variant_id);
 		await this.assertVariantFree(entry.variant_id, entry.id);
 
 		await this.repository.createQuery().filterById(id).restore();
@@ -146,6 +157,11 @@ export class SubscriptionPlanService {
 	 * asks for `active` ones only. An operator starting a subscription by hand also takes an
 	 * `inactive` plan - making an exception is the point of doing it there - but never a `draft`,
 	 * which is not ready to sell.
+	 *
+	 * A plan whose product is `physical` is left out, whatever its status. Create, restore and
+	 * activation refuse one, but the product's `type` can be changed afterwards - and a renewal
+	 * bills the period without shipping anything, so a subscription on goods would charge for
+	 * deliveries that never come. Running subscriptions are not read here and keep renewing.
 	 */
 	public async findByVariantIds(
 		variantIds: readonly EntityId[],
@@ -156,12 +172,29 @@ export class SubscriptionPlanService {
 			return new Map();
 		}
 
-		const plans = await manager.getRepository(SubscriptionPlanEntity).find({
-			where: {
-				variant_id: In([...variantIds]),
-				status: In([...statuses]),
-			},
-		});
+		const plans = await manager
+			.getRepository(SubscriptionPlanEntity)
+			.createQueryBuilder('plan')
+			.innerJoin(
+				ProductVariantEntity,
+				'variant',
+				'variant.id = plan.variant_id',
+			)
+			.innerJoin(
+				ProductEntity,
+				'product',
+				'product.id = variant.product_id',
+			)
+			.where('plan.variant_id IN (:...variantIds)', {
+				variantIds: [...variantIds],
+			})
+			.andWhere('plan.status IN (:...statuses)', {
+				statuses: [...statuses],
+			})
+			.andWhere('product.type != :physical', {
+				physical: ProductTypeEnum.PHYSICAL,
+			})
+			.getMany();
 
 		return new Map(plans.map((plan) => [plan.variant_id, plan]));
 	}
@@ -205,14 +238,32 @@ export class SubscriptionPlanService {
 			.all(true);
 	}
 
-	private async assertVariantExists(variantId: EntityId): Promise<void> {
-		const exists = await dataSource
+	/**
+	 * Refuses a variant that does not exist, or whose product ships. A renewal raises a
+	 * `subscription` invoice and nothing else - no delivery, no stock reservation, no shipping
+	 * fee - so a plan is only for a `digital` or `service` product.
+	 */
+	private async assertVariantSubscribable(
+		variantId: EntityId,
+	): Promise<void> {
+		const variant = await dataSource
 			.getRepository(ProductVariantEntity)
-			.exists({ where: { id: variantId } });
+			.findOne({
+				select: { id: true, product: { id: true, type: true } },
+				where: { id: variantId },
+				relations: { product: true },
+			});
 
-		if (!exists) {
+		if (!variant) {
 			throw new NotFoundError(
 				lang('subscription.error.variant_not_found'),
+			);
+		}
+
+		if (variant.product.type === ProductTypeEnum.PHYSICAL) {
+			throw new CustomError(
+				409,
+				lang('subscription.error.variant_physical'),
 			);
 		}
 	}

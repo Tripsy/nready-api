@@ -1,3 +1,4 @@
+import { In } from 'typeorm';
 import {
 	isDirectRun,
 	randomInt,
@@ -25,6 +26,9 @@ import OrderEntity, {
 	OrderStatusEnum,
 } from '@/features/order/order.entity';
 import OrderLineEntity from '@/features/order/order-line.entity';
+import ProductEntity, {
+	ProductTypeEnum,
+} from '@/features/product/product.entity';
 import ShippingEntity, {
 	ShippingMethodEnum,
 	ShippingScopeEnum,
@@ -147,19 +151,42 @@ export const shippingSeed: SeedDefinition = {
 				break;
 			}
 
-			const orderLines = await manager
-				.getRepository(OrderLineEntity)
-				.find({
-					select: {
-						id: true,
-						variant_id: true,
-						product_id: true,
-						quantity: true,
-						currency: true,
-					},
-					where: { order_id: order.id },
-					order: { id: 'ASC' },
-				});
+			const allLines = await manager.getRepository(OrderLineEntity).find({
+				select: {
+					id: true,
+					variant_id: true,
+					product_id: true,
+					quantity: true,
+					currency: true,
+				},
+				where: { order_id: order.id },
+				order: { id: 'ASC' },
+			});
+
+			// Only goods travel - a digital product or a service is never on a delivery, as at checkout
+			const physicalIds = new Set(
+				allLines.length === 0
+					? []
+					: (
+							await manager.getRepository(ProductEntity).find({
+								select: { id: true },
+								where: {
+									id: In([
+										...new Set(
+											allLines.map(
+												(line) => line.product_id,
+											),
+										),
+									]),
+									type: ProductTypeEnum.PHYSICAL,
+								},
+								withDeleted: true,
+							})
+						).map((product) => product.id),
+			);
+			const orderLines = allLines.filter((line) =>
+				physicalIds.has(line.product_id),
+			);
 
 			if (orderLines.length === 0) {
 				continue;
