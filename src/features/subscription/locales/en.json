@@ -1,0 +1,57 @@
+{
+	"validation": {
+		"invalid_variant_id": "Invalid variant",
+		"invalid_interval_unit": "Invalid billing interval",
+		"invalid_interval_count": "The interval count must be a whole number from 1 to 366",
+		"invalid_grace_period": "The grace period must be a whole number of days from 0 to 366",
+		"invalid_retry_count": "The retry count must be a whole number from 0 to 366",
+		"invalid_retry_interval": "The retry interval must be a whole number of days from 1 to 366",
+		"invalid_order_line_id": "Invalid order line",
+		"invalid_order_id": "Invalid order",
+		"invalid_plan_id": "Invalid plan",
+		"invalid_user_id": "Invalid user",
+		"invalid_price": "Invalid price",
+		"invalid_vat_rate": "Invalid VAT rate",
+		"invalid_quantity": "Invalid quantity",
+		"invalid_start_at": "Invalid start date"
+	},
+	"error": {
+		"not_found": "Subscription not found",
+		"plan_already_exists": "This variant already has a subscription plan",
+		"variant_not_found": "Variant not found",
+		"order_line_not_found": "Order line not found",
+		"order_not_found": "Order not found",
+		"order_not_subscribable": "A subscription starts only from an order that is {{statuses}}",
+		"no_plan": "The variant of this order line has no subscription plan",
+		"plan_draft": "The subscription plan of this variant is still a draft - activate it first",
+		"already_exists": "This order line already has a subscription",
+		"ended_locked": "The subscription has ended - only its notes can still change",
+		"status_changed": "The subscription changed status while it was being edited - reload it and try again",
+		"delete_running": "Only a canceled or expired subscription can be deleted - cancel it first"
+	},
+	"label": {
+		"renewal": "Subscription {{reference}}, {{start}} - {{end}}"
+	},
+	"success": {
+		"create": "Subscription created successfully",
+		"update": "Subscription updated successfully",
+		"delete": "Subscription deleted successfully",
+		"restore": "Subscription restored successfully",
+		"status_update": "Subscription status updated successfully",
+		"cancel": "Subscription canceled",
+		"cancel_at_period_end": "Subscription will end with its current period",
+		"plan_create": "Subscription plan created successfully",
+		"plan_update": "Subscription plan updated successfully",
+		"plan_delete": "Subscription plan deleted successfully",
+		"plan_restore": "Subscription plan restored successfully",
+		"plan_status_update": "Subscription plan status updated successfully"
+	},
+	"history": {
+		"created": "Subscription #{{entity_id}} created by user #{{auth_id}}",
+		"updated": "Subscription #{{entity_id}} updated by user #{{auth_id}}",
+		"deleted": "Subscription(s) {{entity_ids}} marked as deleted by user #{{auth_id}}",
+		"removed": "Subscription(s) {{entity_ids}} removed by user #{{auth_id}}",
+		"restored": "Subscription(s) {{entity_ids}} restored by user #{{auth_id}}",
+		"status": "Subscription #{{entity_id}} updated from {{oldStatus}} to {{newStatus}} by user #{{auth_id}}"
+	}
+}

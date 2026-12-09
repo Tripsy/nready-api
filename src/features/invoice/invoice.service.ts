@@ -699,8 +699,8 @@ export class InvoiceService {
 	 * - `shipping` / `subscription` - the row named by `shipping_id` / `subscription_id`, with the
 	 *   lines its provider states (`buildSourceLines`). Refused when no provider is registered for
 	 *   the type, when the row does not belong to the order or cannot be billed, and - for a row
-	 *   billed once - when a live document already bills it. A subscription brings no lines yet:
-	 *   a period is itemized by hand as `adjustment` lines.
+	 *   billed once - when a live document already bills it. A subscription is billed once per
+	 *   period, so a live document never blocks the next one.
 	 *
 	 * The order is required for all three - it names who is billed, and in which currency.
 	 */
@@ -728,6 +728,21 @@ export class InvoiceService {
 
 		const orderLines = await orderService.getLines(order.id);
 		const totals = orderService.computeTotals(orderLines);
+		const currency = totals.currency || Configuration.currency();
+
+		/*
+		 * A subscription period is billed long after the order, so it converts at the rate of the
+		 * day it is raised - the order's rate would book every renewal at what the money was worth
+		 * on the first. Its price is in the order's currency (copied off the line), so only the
+		 * rate moves. Resolved here rather than on issue: the renewal cron raises and issues in
+		 * one run, and a draft raised by hand is converted at the day it was drawn up, like every
+		 * other document. An unpublished currency refuses the raise, which the cron records as a
+		 * failed attempt.
+		 */
+		const exchangeRate =
+			scope === InvoiceScopeEnum.SUBSCRIPTION
+				? await orderService.resolveExchangeRate(currency)
+				: totals.exchange_rate;
 
 		return this.persist({
 			entry: {
@@ -743,10 +758,10 @@ export class InvoiceService {
 						: null,
 				scope: scope,
 				status: InvoiceStatusEnum.DRAFT,
-				// The order's own currency and rate: its line figures mean nothing in another
-				// one, and no rate on either row converts between the two for the order's date
-				currency: totals.currency || Configuration.currency(),
-				exchange_rate: totals.exchange_rate,
+				// The order's own currency: its line figures mean nothing in another one, and no
+				// rate on either row converts between the two
+				currency: currency,
+				exchange_rate: exchangeRate,
 				due_at: data.due_at ?? null,
 				notes: data.notes ?? null,
 			},

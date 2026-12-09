@@ -36,6 +36,7 @@ import {
 	notifyOrderCanceled,
 	notifyOrderConfirmed,
 	notifyOrderFulfillmentReleased,
+	notifyOrderSubscriptionsReleased,
 	releaseOrderStock,
 	reserveOrderStock,
 	type StockDemand,
@@ -1233,6 +1234,10 @@ export class OrderService {
 
 		if (newStatus === OrderStatusEnum.CONFIRMED) {
 			await notifyOrderConfirmed({
+				order_id: saved.id,
+			});
+
+			await notifyOrderSubscriptionsReleased({
 				order_id: saved.id,
 			});
 

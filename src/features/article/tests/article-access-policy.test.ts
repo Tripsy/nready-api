@@ -1,5 +1,4 @@
 import { expect, jest } from '@jest/globals';
-import dataSource from '@/config/data-source.config';
 import { ArticleVisibilityEnum } from '@/features/article/article.entity';
 import { getArticleEntityMock } from '@/features/article/article.mock';
 import type { ArticleAccessTarget } from '@/features/article/article-access.policy';
@@ -27,7 +26,11 @@ const { ArticleAccessPolicy } = await import(
 	'@/features/article/article-access.policy'
 );
 
-const policy = new ArticleAccessPolicy();
+const { subscriptionService } = await import(
+	'@/features/subscription/subscription.service'
+);
+
+const policy = new ArticleAccessPolicy(subscriptionService);
 
 function restricted(): ArticleAccessTarget {
 	return {
@@ -53,11 +56,10 @@ function rule(
 	};
 }
 
-/** Only the subscription check still reaches the database directly. */
-function mockSubscriptionCount(count: number) {
-	jest.spyOn(dataSource, 'getRepository').mockReturnValue({
-		count: jest.fn<() => Promise<number>>().mockResolvedValue(count),
-	} as never);
+function mockActiveSubscription(active: boolean) {
+	jest.spyOn(subscriptionService, 'hasActiveForUser').mockResolvedValue(
+		active,
+	);
 }
 
 describe('ArticleAccessPolicy', () => {
@@ -139,7 +141,7 @@ describe('ArticleAccessPolicy', () => {
 	});
 
 	it('denies a reader with no active subscription', async () => {
-		mockSubscriptionCount(0);
+		mockActiveSubscription(false);
 
 		await expect(
 			policy.assertAccess(
@@ -152,7 +154,7 @@ describe('ArticleAccessPolicy', () => {
 	});
 
 	it('allows a reader holding an active subscription', async () => {
-		mockSubscriptionCount(1);
+		mockActiveSubscription(true);
 
 		await expect(
 			policy.assertAccess(

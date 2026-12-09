@@ -8,6 +8,7 @@ import { cashFlowService } from '@/features/cash-flow/cash-flow.service';
 import { CashFlowCategoryEnum } from '@/features/cash-flow/cash-flow-category.enum';
 import { clientService } from '@/features/client/client.service';
 import { clientAddressService } from '@/features/client-address/client-address.service';
+import { exchangeRateService } from '@/features/exchange-rate/exchange-rate.service';
 import InvoiceEntity, {
 	InvoicePaymentStatusEnum,
 	InvoiceScopeEnum,
@@ -323,6 +324,108 @@ describe('InvoiceService', () => {
 			expect(call?.lines[0]).toMatchObject({
 				kind: InvoiceLineKindEnum.SHIPPING,
 				shipping_id: mockId(7),
+			});
+		});
+
+		describe('a subscription period', () => {
+			const persistSpy = () =>
+				jest
+					.spyOn(
+						invoiceService as unknown as {
+							persist: (data: {
+								entry: Partial<InvoiceEntity>;
+								lines: Partial<InvoiceLineEntity>[];
+							}) => Promise<InvoiceEntity>;
+						},
+						'persist',
+					)
+					.mockImplementation(
+						async (data) => data.entry as InvoiceEntity,
+					);
+
+			beforeEach(() => {
+				jest.spyOn(orderService, 'findById').mockResolvedValue({
+					id: mockId(1),
+					client_id: mockId(1),
+					status: OrderStatusEnum.CONFIRMED,
+				} as unknown as OrderEntity);
+				jest.spyOn(orderService, 'getLines').mockResolvedValue([]);
+				// The order was priced in EUR at the rate of the day it was placed
+				jest.spyOn(orderService, 'computeTotals').mockReturnValue({
+					currency: 'EUR',
+					exchange_rate: 4.9,
+				} as ReturnType<typeof orderService.computeTotals>);
+
+				registerBillableSourceProvider(
+					InvoiceSourceTypeEnum.SUBSCRIPTION,
+					{
+						billedOnce: false,
+						listBillable: async () => [],
+						findBillable: async (sourceId: EntityId) => ({
+							id: sourceId,
+							order_id: mockId(1),
+							lines: [
+								{
+									label: 'Subscription S-1',
+									quantity: 1,
+									unit_price: 100,
+									vat_rate: 21,
+									discount_reduction: 0,
+								},
+							],
+						}),
+						getLineCaps: async () => new Map(),
+					},
+				);
+			});
+
+			afterEach(() => {
+				registerBillableSourceProvider(
+					InvoiceSourceTypeEnum.SUBSCRIPTION,
+					null,
+				);
+			});
+
+			// A period is billed long after the order: booking it at the order's rate would
+			// convert every renewal at what the money was worth on the first day
+			it('converts at the rate in force the day it is raised', async () => {
+				const getRateAsOf = jest
+					.spyOn(exchangeRateService, 'getRateAsOf')
+					.mockResolvedValue(5.1);
+				const persist = persistSpy();
+
+				await invoiceService.create({
+					...invoiceOutputPayloads.create,
+					scope: InvoiceScopeEnum.SUBSCRIPTION,
+					subscription_id: mockId(5),
+				});
+
+				expect(getRateAsOf).toHaveBeenCalledWith('EUR', undefined);
+				expect(persist.mock.calls[0]?.[0].entry).toMatchObject({
+					scope: InvoiceScopeEnum.SUBSCRIPTION,
+					subscription_id: mockId(5),
+					currency: 'EUR',
+					exchange_rate: 5.1,
+				});
+			});
+
+			// Converting at a made-up rate is worse than refusing - the renewal cron records the
+			// refusal as a failed attempt
+			it('refuses a currency with no published rate', async () => {
+				jest.spyOn(
+					exchangeRateService,
+					'getRateAsOf',
+				).mockResolvedValue(null);
+				const persist = persistSpy();
+
+				await expect(
+					invoiceService.create({
+						...invoiceOutputPayloads.create,
+						scope: InvoiceScopeEnum.SUBSCRIPTION,
+						subscription_id: mockId(5),
+					}),
+				).rejects.toThrow('order.error.exchange_rate_unavailable');
+				expect(persist).not.toHaveBeenCalled();
 			});
 		});
 

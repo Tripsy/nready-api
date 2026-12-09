@@ -1,4 +1,5 @@
 import {
+	Check,
 	Column,
 	CreateDateColumn,
 	Entity,
@@ -21,30 +22,57 @@ export type SubscriptionEvidenceStatus =
 
 const ENTITY_TABLE_NAME = 'subscription_evidence';
 
+/**
+ * The audit trail of a subscription's renewals: one row per collection attempt, written by the
+ * renewal cron and never edited.
+ *
+ * - `success` - the renewal document was settled and the period moved forward
+ * - `failed` - an attempt found it still unpaid (`fail_reason`), a payment gateway refused it, or
+ *   the document could not be raised or issued at all - then `invoice_id` is null or names the
+ *   draft left standing
+ *
+ * `response_data` is the gateway's answer when one charges the attempt; nothing does yet, so it is
+ * null. Not cached: it is only ever read as a subscription's history, a list nobody re-reads.
+ */
 @Entity({
 	name: ENTITY_TABLE_NAME,
 	schema: 'public',
 	comment: 'Used to track renewal attempts for subscriptions.',
 })
+@Check(`(attempt > 0)`)
 export default class SubscriptionEvidenceEntity extends EntityIdAbstract {
 	static readonly NAME: string = ENTITY_TABLE_NAME;
-	static readonly HAS_CACHE: boolean = true;
+	static readonly HAS_CACHE: boolean = false;
 
 	@Column('uuid', { nullable: false })
 	@Index('IDX_subscription_evidence_subscription_id')
 	subscription_id!: EntityId;
 
-	@Column('uuid', { nullable: false })
+	@Column('uuid', {
+		nullable: true,
+		comment: 'The renewal document; null when raising it was what failed',
+	})
 	@Index('IDX_subscription_evidence_invoice_id')
-	invoice_id!: EntityId;
+	invoice_id!: EntityId | null;
 
 	@Column({
 		type: 'enum',
 		enum: SubscriptionEvidenceStatusEnum,
 		nullable: false,
 	})
-	@Index('IDX_subscription_evidence_status')
 	status!: SubscriptionEvidenceStatus;
+
+	@Column('smallint', {
+		nullable: false,
+		comment: 'Which collection attempt of the renewal this was, from 1',
+	})
+	attempt!: number;
+
+	@Column('timestamp', {
+		nullable: false,
+		comment: 'End of the period the renewal was for',
+	})
+	period_end!: Date;
 
 	@Column('jsonb', {
 		nullable: true,
@@ -72,5 +100,5 @@ export default class SubscriptionEvidenceEntity extends EntityIdAbstract {
 		onDelete: 'RESTRICT',
 	})
 	@JoinColumn({ name: 'invoice_id' })
-	invoice!: InvoiceEntity;
+	invoice?: InvoiceEntity | null;
 }
