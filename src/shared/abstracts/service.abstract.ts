@@ -121,6 +121,50 @@ export function assertValidStatusTransition<S extends string>(
 /** An entity class a row of which can be merged into another through `replaceEntity`. */
 type ReplaceableEntity = EntityWithCache & (new () => ObjectLiteral);
 
+/** Cache entries a re-point has left stale, dropped by `replaceEntity` once the merge commits. */
+export type ReplaceTouchedCache = {
+	entity: EntityWithCache;
+	ids: EntityId[];
+};
+
+/**
+ * Re-points the rows holding a reference `getReferences` cannot see, inside the merge's
+ * transaction, and returns the cache entries those rows leave stale.
+ */
+export type ReplaceReferenceHandler = (
+	manager: EntityManager,
+	id: EntityId,
+	replacementId: EntityId,
+) => Promise<ReplaceTouchedCache[]>;
+
+/** Handlers per replaced entity `NAME`, each keyed by the feature that registered it. */
+const replaceReferenceHandlers = new Map<
+	string,
+	Map<string, ReplaceReferenceHandler>
+>();
+
+/**
+ * Registers a reference with no `ManyToOne` behind it - a polymorphic `(type, entity_id)` pair -
+ * so `replaceEntity` moves those rows too. The owning feature registers from its
+ * `*.bootstrap.ts`, for the same reason `getReferences` reads metadata: this layer must not
+ * import the features that point at the replaced entity.
+ *
+ * Registering again under the same `source` replaces the handler, so a reload does not stack
+ * copies. Bootstrap is skipped in `test`, so a test relying on a handler registers it itself.
+ */
+export function registerReplaceReference(
+	entityName: string,
+	source: string,
+	handler: ReplaceReferenceHandler,
+): void {
+	const handlers =
+		replaceReferenceHandlers.get(entityName) ??
+		new Map<string, ReplaceReferenceHandler>();
+
+	handlers.set(source, handler);
+	replaceReferenceHandlers.set(entityName, handlers);
+}
+
 /**
  * Every `ManyToOne` aimed at `entity`, read from the entity metadata rather than listed by the
  * caller: the features holding those references depend on `entity`, not the other way round,
@@ -203,6 +247,9 @@ async function repointDeleted(
  * translated contents): they stay with the replaced row instead of moving, where they would
  * duplicate what the replacement already holds.
  *
+ * References with no `ManyToOne` behind them move through the handlers registered with
+ * `registerReplaceReference`, in the same transaction.
+ *
  * Emits `entityReplaced` after commit, for state kept outside the entity cache - this layer
  * cannot reach it without importing the features that own it.
  */
@@ -254,16 +301,24 @@ export async function replaceEntity(
 			]);
 		}
 
+		const handled: ReplaceTouchedCache[] = [];
+
+		for (const handler of replaceReferenceHandlers
+			.get(entity.NAME)
+			?.values() ?? []) {
+			handled.push(...(await handler(manager, entry.id, replacementId)));
+		}
+
 		await manager.getRepository(entity).softRemove(entry);
 
-		return touched;
+		return { touched, handled };
 	});
 
 	// After commit, see `cleanEntityCache`. A cached read of a re-pointed row embeds the
 	// reference, so those go along with the replaced row itself
 	await cleanEntityCache(entity, entry.id);
 
-	for (const [target, ids] of replaced) {
+	for (const [target, ids] of replaced.touched) {
 		// `EntityTarget` may be a string or a schema, so the statics are read defensively -
 		// the same call as `RepositoryAbstract.cleanCache`
 		const statics = target as Partial<EntityWithCache>;
@@ -274,6 +329,10 @@ export async function replaceEntity(
 				[...new Set(ids)],
 			);
 		}
+	}
+
+	for (const { entity: owner, ids } of replaced.handled) {
+		await cleanEntityCacheMany(owner, [...new Set(ids)]);
 	}
 
 	eventEmitter.emit('entityReplaced', {
