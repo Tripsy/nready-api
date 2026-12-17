@@ -56,13 +56,13 @@ import ProductContentRepository from '@/features/product/product-content.reposit
 import ProductOptionRepository from '@/features/product/product-option.repository';
 import ProductOptionGroupEntity from '@/features/product/product-option-group.entity';
 import { productPageCacheService } from '@/features/product/product-page-cache.service';
-import ProductTagRepository from '@/features/product/product-tag.repository';
 import ProductPriceEntity from '@/features/product/product-price.entity';
+import ProductTagRepository from '@/features/product/product-tag.repository';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
-import ProductVariantAttributeEntity from '@/features/product/product-variant-attribute.entity';
 import ProductVariantRepository, {
 	type ResolvedVariant,
 } from '@/features/product/product-variant.repository';
+import ProductVariantAttributeEntity from '@/features/product/product-variant-attribute.entity';
 import {
 	type VatResolver,
 	vatRateService,
