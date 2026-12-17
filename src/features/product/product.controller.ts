@@ -130,6 +130,29 @@ class ProductController extends BaseController {
 		res.json(res.locals.output);
 	});
 
+	/**
+	 * The withdrawn variants the product editor offers to put back. Gated like a restore plus an
+	 * update: what comes back is only useful to someone who may then save the product with it.
+	 */
+	public deletedVariants = asyncHandler(
+		async (req: Request, res: Response) => {
+			this.policy.canUpdate(res.locals.auth);
+			this.policy.canRestore(res.locals.auth);
+
+			const data = this.validate(
+				this.validator.deletedVariants,
+				req.params,
+				res,
+			);
+
+			res.locals.output.data(
+				await this.productService.findDeletedVariants(data.id),
+			);
+
+			res.json(res.locals.output);
+		},
+	);
+
 	public find = asyncHandler(async (req: Request, res: Response) => {
 		this.policy.canFind(res.locals.auth);
 

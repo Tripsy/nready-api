@@ -2,6 +2,8 @@ import {
 	type DeepPartial,
 	type EntityManager,
 	In,
+	IsNull,
+	Not,
 	QueryFailedError,
 } from 'typeorm';
 import dataSource from '@/config/data-source.config';
@@ -55,7 +57,9 @@ import ProductOptionRepository from '@/features/product/product-option.repositor
 import ProductOptionGroupEntity from '@/features/product/product-option-group.entity';
 import { productPageCacheService } from '@/features/product/product-page-cache.service';
 import ProductTagRepository from '@/features/product/product-tag.repository';
+import ProductPriceEntity from '@/features/product/product-price.entity';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
+import ProductVariantAttributeEntity from '@/features/product/product-variant-attribute.entity';
 import ProductVariantRepository, {
 	type ResolvedVariant,
 } from '@/features/product/product-variant.repository';
@@ -1073,6 +1077,59 @@ export class ProductService {
 	}
 
 	/**
+	 * A product's withdrawn variants, in the shape `getEntryData` gives its live ones - prices
+	 * and axis values included - so the editor can put one back as a row and the next save
+	 * restores it: `syncVariants` matches by SKU across deleted rows and clears `deleted_at` on
+	 * any it is handed. Restoring through the save rather than a route of its own keeps the
+	 * set-wide rules (one default, unique SKUs, required axes) with the product validator.
+	 *
+	 * Three reads rather than `relations` with `withDeleted`: that flag reaches the relations
+	 * too, and would bring back the price rows withdrawn while the variant was still live.
+	 * Uncached - an admin asks for it on demand, and nothing would invalidate it but the save.
+	 */
+	public async findDeletedVariants(
+		product_id: EntityId,
+	): Promise<ProductVariantEntity[]> {
+		// A 404 for an unknown product rather than an empty list that reads as "none deleted"
+		await this.findById(product_id, true);
+
+		const variants = await dataSource
+			.getRepository(ProductVariantEntity)
+			.find({
+				where: { product_id, deleted_at: Not(IsNull()) },
+				order: { deleted_at: 'DESC', id: 'ASC' },
+				withDeleted: true,
+			});
+
+		if (variants.length === 0) {
+			return [];
+		}
+
+		const variantIds = variants.map((variant) => variant.id);
+
+		const [prices, attributes] = await Promise.all([
+			dataSource.getRepository(ProductPriceEntity).find({
+				where: { variant_id: In(variantIds) },
+				order: { currency: 'ASC' },
+			}),
+			dataSource.getRepository(ProductVariantAttributeEntity).find({
+				where: { variant_id: In(variantIds) },
+			}),
+		]);
+
+		for (const variant of variants) {
+			variant.prices = prices.filter(
+				(price) => price.variant_id === variant.id,
+			);
+			variant.attributes = attributes.filter(
+				(attribute) => attribute.variant_id === variant.id,
+			);
+		}
+
+		return variants;
+	}
+
+	/**
 	 * The child branches of a product, read one query per branch.
 	 *
 	 * Not joined onto the main query: variants, option groups, bundle components, availabilities
@@ -1089,10 +1146,9 @@ export class ProductService {
 	 */
 	private async attachBranches(
 		entry: ProductEntity,
-		options: { withDeleted: boolean; storefront?: boolean },
+		options: { storefront?: boolean },
 	): Promise<ProductEntity> {
 		const product_id = entry.id;
-		const withDeleted = options.withDeleted;
 		const storefront = options.storefront ?? false;
 		const withComposition =
 			!storefront || entry.composition === ProductCompositionEnum.BUNDLE;
@@ -1105,19 +1161,25 @@ export class ProductService {
 			bundleGroups,
 			bundleItems,
 		] = await Promise.all([
+			/*
+			 * Live rows only, whoever reads, and the same for the relations they bring. The
+			 * dashboard edits what it reads, and `syncVariants` matches by SKU across deleted
+			 * rows and restores any it is handed - so a deleted variant shown in the editor
+			 * comes back on the next save. Deleting a product touches its own row alone, so a
+			 * deleted product's branches are still live and still read here. Removed variants
+			 * are offered back through `GET /products/:id/deleted-variants`.
+			 */
 			storefront
 				? Promise.resolve([])
 				: dataSource.getRepository(ProductVariantEntity).find({
 						where: { product_id },
 						relations: { prices: true, attributes: true },
 						order: { position: 'ASC', id: 'ASC' },
-						withDeleted,
 					}),
 			storefront
 				? Promise.resolve([])
 				: ProductAttributeRepository.find({
 						where: { product_id },
-						withDeleted,
 					}),
 			dataSource.getRepository(ProductAvailabilityEntity).find({
 				where: { product_id },
@@ -1305,7 +1367,7 @@ export class ProductService {
 
 		const entry = await query.firstOrFail();
 
-		return this.attachBranches(entry, { withDeleted: data.withDeleted });
+		return this.attachBranches(entry, {});
 	}
 
 	/**
@@ -1957,10 +2019,7 @@ export class ProductService {
 			)
 			.firstOrFail();
 
-		await this.attachBranches(entry, {
-			withDeleted: false,
-			storefront: true,
-		});
+		await this.attachBranches(entry, { storefront: true });
 
 		/*
 		 * The variants come from `attachVariants` alone - `attachBranches` skips them on the
