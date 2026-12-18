@@ -56,9 +56,11 @@ export default class AddressEntity extends EntityAbstract {
 	static readonly NAME: string = ENTITY_TABLE_NAME;
 	static readonly HAS_CACHE: boolean = true;
 
-	@Column('uuid', { nullable: true })
+	// Required: a venue is found by its city and a delivery needs one. RESTRICT keeps it that way -
+	// a place is soft-deleted, so the constraint only ever meets a hard delete of a city in use
+	@Column('uuid')
 	@Index('IDX_address_city_id')
-	city_id!: EntityId | null;
+	city_id!: EntityId;
 
 	@Column('text')
 	details!: string;
@@ -68,8 +70,8 @@ export default class AddressEntity extends EntityAbstract {
 
 	// RELATIONS
 	@ManyToOne('PlaceEntity', {
-		onDelete: 'SET NULL',
+		onDelete: 'RESTRICT',
 	})
 	@JoinColumn({ name: 'city_id' })
-	city?: PlaceEntity | null;
+	city?: PlaceEntity;
 }
