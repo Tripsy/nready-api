@@ -8,6 +8,7 @@ import {
 import UserEntity, {
 	STATUS_TRANSITIONS,
 	type UserStatus,
+	UserStatusEnum,
 } from '@/features/user/user.entity';
 import { notifyUserChanged } from '@/features/user/user.hooks';
 import { getUserRepository } from '@/features/user/user.repository';
@@ -138,6 +139,32 @@ export class UserService {
 		entry.status = newStatus;
 
 		await this.update(entry);
+	}
+
+	/**
+	 * Activates a `pending` account and stamps `email_verified_at`, in one conditional write.
+	 * The `status` filter makes it single-use: of two confirmations racing for the same
+	 * account only one changes a row, so only one caller is told it activated the account -
+	 * the email confirmation relies on that to issue at most one session per link.
+	 *
+	 * @returns `false` when the account was no longer pending
+	 */
+	public async activatePending(id: EntityId): Promise<boolean> {
+		const result = await this.repository.update(
+			{ id, status: UserStatusEnum.PENDING },
+			{
+				status: UserStatusEnum.ACTIVE,
+				email_verified_at: new Date(),
+			},
+		);
+
+		if (!result.affected) {
+			return false;
+		}
+
+		await cleanEntityCache(UserEntity, id);
+
+		return true;
 	}
 
 	public async delete(id: EntityId) {

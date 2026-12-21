@@ -47,6 +47,15 @@ Auth tokens are a **hybrid**: a signed JWT carries the identity, but a DB row is
 - Never put the password hash into the cached user context - `meDetails` sends `res.locals.auth` verbatim, and Redis is not where hashes belong.
 - `jsonwebtoken` is used in exactly two places: `account-token.service.ts` (session tokens) and `account.service.ts` (email confirmation tokens, a separate short-lived JWT unrelated to sessions). Don't introduce a third JWT flow without a reason - prefer the existing `account-token` mechanism for anything session-like.
 
+### 2.2. Sign-in on email confirmation
+
+`emailConfirm` opens a session (`data.token`) for a **registration** link opened signed out, when
+the link is under `user.emailConfirmationLoginWindow` old (by its `iat`) and the account has a free
+session slot; otherwise it only confirms. It hangs on `userService.activatePending` - a conditional
+`pending -> active` write - so a link wins activation, and its one session, once. An email-update
+link never signs in: it proves the new address, not the account. The UI's confirm page calls it
+on a button click, never on render, so a mail scanner opening the link cannot spend it.
+
 ## 3. `res.locals.auth`
 
 Always present, shaped as `AuthContext` in `src/shared/types/express.d.ts` - read the fields there. `id` is `null` for an unauthenticated "visitor" (`policy.requireId(auth)` returns the id or answers 401), and `role` widens the `UserRole` union with `'visitor'`.

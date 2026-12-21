@@ -208,11 +208,12 @@ export const docs: Record<AccountPublicAction, ApiInputDocumentation> = {
 		description: 'Confirm an email address from a confirmation link',
 		success: {
 			status: 200,
-			description: 'Email confirmed successfully',
+			description:
+				'Email confirmed successfully. A registration confirmation also returns `data.token` - a new session - when the caller is not signed in, the link was sent within the last 24 hours and the account has a free session slot; otherwise no `data`, and the user signs in as usual',
 		},
 		withErrors: [400, 403, 404, 422],
 		request: {
-			notes: 'Serves both flows the confirmation email is sent for, told apart by what the token carries: a registration confirmation activates the pending account, while an email-update confirmation writes the new address. Takes no bearer token - a user may well be signed in when they click it, and it is the signed token that authorizes the change. An expired or tampered token, and a token whose address no longer matches the account, answer 400; an already active account answers 400 and a disabled one 403',
+			notes: 'Serves both flows the confirmation email is sent for, told apart by what the token carries: a registration confirmation activates the pending account, while an email-update confirmation writes the new address and never opens a session. Activation is single-use - of two concurrent confirmations one answers 400 already active - so one link yields at most one session. Takes no bearer token - a user may well be signed in when they click it, and it is the signed token that authorizes the change. An expired or tampered token, and a token whose address no longer matches the account, answer 400; an already active account answers 400 and a disabled one 403',
 			params: {
 				token: {
 					type: 'string',

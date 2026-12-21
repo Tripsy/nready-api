@@ -24,6 +24,8 @@ export type ConfirmationTokenPayload = {
 	user_id: EntityId;
 	user_email: string;
 	user_email_new?: string;
+	/** Issued-at, in seconds - set by `jwt.sign` */
+	iat?: number;
 };
 
 export class AccountService {

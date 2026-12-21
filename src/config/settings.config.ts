@@ -393,6 +393,9 @@ function loadSettings() {
 				(process.env.EMAIL_JWT_SECRET as string) || 'secret',
 			emailConfirmationExpiresIn:
 				Number(process.env.EMAIL_JWT_EXPIRES_IN) || 30,
+			// Seconds after it was sent that a registration confirmation link also signs the
+			// user in; an older link that is still valid only activates the account
+			emailConfirmationLoginWindow: 86400,
 			maxActiveSessions: 2,
 			recoveryIdentExpiresIn: 7200,
 			recoveryAttemptsInLastSixHours: 3,
