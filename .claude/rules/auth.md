@@ -81,6 +81,8 @@ Only add methods to a feature's own `<feature>.policy.ts` for checks that don't 
 - **Counters live in Redis** (`RedisRateLimitStore`, `src/config/rate-limit.store.ts`, keys `rate_limit:<type>:<key>`), so every API replica shares one budget. One store instance per limiter - `express-rate-limit` refuses a shared one. The script is sent with plain `EVAL` per hit on purpose: a startup `SCRIPT LOAD` (as `rate-limit-redis` does) stays rejected if Redis is down at boot and switches limiting off until a restart.
 - **`passOnStoreError: true`** - a Redis outage lets requests through instead of answering 500.
 - **Each limiter has a `scope`.** `api` is `user`: a signed-in caller is counted by account, a visitor by IP (`ipKeyGenerator`, required by `express-rate-limit` v8 for IPv6). The credential limiters are `ip`. `authMiddleware` runs before every route, so `res.locals.auth` is settled when the key is built.
+- **`authLogin` counts failed attempts only** (`skipSuccessfulRequests`): a hit is counted on arrival and given back once the response is below 400.
+- **`req.ip` is the visitor only if the caller forwards it.** A frontend that calls the API server-side must send `X-Forwarded-For` (its `apiHeaders()` does); without it every web user shares the frontend container's address and one budget.
 - `describeRateLimit()` derives the docs text from `configs` - change a limit there, not in the docs.
 
 ### 6.1. Auth routes

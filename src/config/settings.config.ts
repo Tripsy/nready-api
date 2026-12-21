@@ -399,9 +399,6 @@ function loadSettings() {
 			recoveryEnableMetadataCheck: true,
 			nameMinChars: 3,
 			passwordMinChars: 8,
-			loginMaxFailedAttemptsForIp: 5,
-			loginMaxFailedAttemptsForEmail: 3,
-			loginFailedAttemptsLockTime: 900,
 		},
 		/*
 		 * Social sign-in. The frontend runs the browser half of the authorization-code

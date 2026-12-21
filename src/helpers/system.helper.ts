@@ -53,23 +53,18 @@ export function isValidIp(ip: string): boolean {
 	return net.isIP(ip) !== 0; // Returns 4 for IPv4, 6 for IPv6, and 0 for invalid
 }
 
+/**
+ * The visitor's address, or `n/a` when it is unknown.
+ *
+ * Read from `req.ip` and never from the raw `X-Forwarded-For`: Express applies `trust proxy`
+ * (`app.ts`) to it, so a forged header is ignored and the address matches the one the rate
+ * limiter counts. Outside production no proxy is trusted, so a call made through the frontend
+ * reports the frontend's address.
+ */
 export function getClientIp(req: Request): string {
-	const reqXForwardedFor = (req.headers['x-forwarded-for'] as string)
-		?.split(',')[0]
-		.trim()
-		.replace(/^::ffff:/, '');
+	const reqIp = req.ip?.replace(/^::ffff:/, '') ?? '';
 
-	if (isValidIp(reqXForwardedFor)) {
-		return reqXForwardedFor;
-	}
-
-	const reqIp = req.ip?.replace(/^::ffff:/, '') || '';
-
-	if (isValidIp(reqIp)) {
-		return reqIp;
-	}
-
-	return 'n/a';
+	return isValidIp(reqIp) ? reqIp : 'n/a';
 }
 
 export function listDirectories(originPath: string): string[] {
