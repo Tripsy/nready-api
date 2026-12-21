@@ -6,6 +6,7 @@ import { createCurrentDate } from '@/helpers/date.helper';
 import { getErrorMessage } from '@/helpers/system.helper';
 import { type EmailQueueData, sendEmail } from '@/providers/email.provider';
 import { getSystemLogger } from '@/providers/logger.provider';
+import { getQueuePrefix } from '@/queues/queue.prefix';
 
 /*
  * The worker runs inside the API process and owns no lifecycle of its own: it registers no
@@ -105,6 +106,8 @@ export function startEmailWorker(): Worker<EmailQueueData> {
 			port: Configuration.get('redis.port'),
 			password: Configuration.get('redis.password'),
 		},
+		// Same prefix as the queue it consumes - see `queue.prefix.ts`
+		prefix: getQueuePrefix(),
 		concurrency: 5,
 		/*
 		 * BullMQ's defaults, spelled out because the claim depends on them: a job whose lock
