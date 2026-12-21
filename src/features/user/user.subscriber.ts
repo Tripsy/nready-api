@@ -55,7 +55,17 @@ export class UserSubscriber extends SubscriberAbstract<UserEntity> {
 	}
 
 	async afterUpdate(event: UpdateEvent<UserEntity>) {
-		const id: EntityId = event.entity?.id || event.databaseEntity.id;
+		/*
+		 * A criteria `update()` hands this neither a loaded row nor an id in `entity` - only the
+		 * values it set. Nothing here can be attributed to a user then, so it is skipped; a
+		 * write that must be logged or must emit `userRegistered` goes through `save`.
+		 */
+		const id: EntityId | undefined =
+			event.entity?.id ?? event.databaseEntity?.id;
+
+		if (!id) {
+			return;
+		}
 
 		this.logHistory(
 			id,

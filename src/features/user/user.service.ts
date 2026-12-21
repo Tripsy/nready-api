@@ -1,4 +1,5 @@
 import type { DeepPartial } from 'typeorm';
+import dataSource from '@/config/data-source.config';
 import { lang } from '@/config/message.setup';
 import { CustomError, NotFoundError } from '@/exceptions';
 import {
@@ -142,29 +143,45 @@ export class UserService {
 	}
 
 	/**
-	 * Activates a `pending` account and stamps `email_verified_at`, in one conditional write.
-	 * The `status` filter makes it single-use: of two confirmations racing for the same
-	 * account only one changes a row, so only one caller is told it activated the account -
-	 * the email confirmation relies on that to issue at most one session per link.
+	 * Activates a `pending` account and stamps `email_verified_at`. Single-use: the row is read
+	 * `FOR UPDATE` and only while still `pending`, so of two confirmations racing for the same
+	 * account the second waits on the lock, then finds it active - only one caller is told it
+	 * activated the account, which the email confirmation relies on to issue at most one
+	 * session per link.
+	 *
+	 * Written through `save`, not a criteria `update`: `UserSubscriber.afterUpdate` reads the id
+	 * and the old status from the loaded row, which a criteria update does not hand it - and its
+	 * status branch is what emits `userRegistered`, sending the welcome email. The emit runs
+	 * before the commit, as on every other user save; the row is already decided by then.
 	 *
 	 * @returns `false` when the account was no longer pending
 	 */
 	public async activatePending(id: EntityId): Promise<boolean> {
-		const result = await this.repository.update(
-			{ id, status: UserStatusEnum.PENDING },
-			{
+		const activated = await dataSource.transaction(async (manager) => {
+			const pending = await manager.findOne(UserEntity, {
+				select: { id: true },
+				where: { id, status: UserStatusEnum.PENDING },
+				lock: { mode: 'pessimistic_write' },
+			});
+
+			if (!pending) {
+				return false;
+			}
+
+			await manager.save(UserEntity, {
+				id,
 				status: UserStatusEnum.ACTIVE,
 				email_verified_at: new Date(),
-			},
-		);
+			});
 
-		if (!result.affected) {
-			return false;
+			return true;
+		});
+
+		if (activated) {
+			await cleanEntityCache(UserEntity, id);
 		}
 
-		await cleanEntityCache(UserEntity, id);
-
-		return true;
+		return activated;
 	}
 
 	public async delete(id: EntityId) {
