@@ -54,3 +54,6 @@ audit.json
 /tsconfig.probe.json
 __probe-*.ts
 __probe-*.mjs
+
+# Daily work summary (never committed)
+/SUMMARY.md
