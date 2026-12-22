@@ -140,6 +140,7 @@ class AccountController extends BaseController {
 			'name',
 			'email',
 			'password',
+			'password_expire_at',
 			'status',
 			'deleted_at',
 		]);
@@ -177,6 +178,15 @@ class AccountController extends BaseController {
 
 		if (!isValidPassword) {
 			throw new UnauthorizedError(lang('account.error.not_authorized'));
+		}
+
+		// Checked after the password, so only its holder learns it has expired. Open sessions
+		// keep working - this refuses new ones until recovery sets a password, which clears it.
+		if (
+			user.password_expire_at &&
+			user.password_expire_at <= createCurrentDate()
+		) {
+			throw new CustomError(409, lang('account.error.password_expired'));
 		}
 
 		await this.issueAuthToken(
@@ -488,19 +498,17 @@ class AccountController extends BaseController {
 
 			const user = await this.userService.findByIdWithPassword(user_id);
 
-			// A social sign-in account has no current password to prove. Setting the first
-			// one goes through password recovery, which proves ownership by email instead.
-			if (!user.password) {
-				throw new BadRequestError(
-					lang('account.error.oauth_only_account'),
-				);
-			}
-
+			/*
+			 * An account without a password (social sign-in) has no current one to prove,
+			 * and sets its first one here. The valid auth token is the bar, as on `meDelete`.
+			 */
 			const isValidPassword: boolean =
-				await this.accountService.checkPassword(
-					data.password_current,
-					user.password,
-				);
+				!user.password ||
+				(!!data.password_current &&
+					(await this.accountService.checkPassword(
+						data.password_current,
+						user.password,
+					)));
 
 			if (!isValidPassword) {
 				res.locals.output.errors([

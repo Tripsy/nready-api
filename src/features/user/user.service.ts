@@ -50,6 +50,7 @@ export class UserService {
 			password: data.password,
 			status: data.status,
 			role: data.role,
+			password_expire_at: data.password_expire_at ?? null,
 
 			...(data.role === UserRoleEnum.OPERATOR &&
 				data.operator_type && {
@@ -123,6 +124,12 @@ export class UserService {
 		}
 
 		Object.assign(entry, pickValuesFromObject(data, paramsUpdateList));
+
+		// A new password meets whatever deadline the old one carried, unless the same update
+		// sets one - an administrator handing out a temporary password with its expiry
+		if (data.password && data.password_expire_at === undefined) {
+			entry.password_expire_at = null;
+		}
 
 		return this.update(entry);
 	}

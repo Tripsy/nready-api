@@ -106,7 +106,7 @@ export const docs: Record<AccountPublicAction, ApiInputDocumentation> = {
 		},
 		withErrors: [400, 401, 403, 404, 409, 422],
 		request: {
-			notes: `The token is returned in the body - nothing is set as a cookie, and the caller decides where to keep it. An unknown, deleted or inactive account answers 404 and a pending one 409, so the response never distinguishes a wrong password (401) from an address that was never registered. An account created through social sign-in has no password and answers 400. ${maxSessionsNote}. ${rateLimitNote('authLogin')}`,
+			notes: `The token is returned in the body - nothing is set as a cookie, and the caller decides where to keep it. An unknown, deleted or inactive account answers 404 and a pending one 409, so the response never distinguishes a wrong password (401) from an address that was never registered. An account without a password answers 400, and a correct password past its expiry date 409 (password_expired) - password recovery sets a new one. ${maxSessionsNote}. ${rateLimitNote('authLogin')}`,
 			body: {
 				email: { type: 'string', format: 'email', required: true },
 				password: { type: 'string', required: true },

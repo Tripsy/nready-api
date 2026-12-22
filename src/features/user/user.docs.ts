@@ -86,6 +86,13 @@ export const docs: Record<keyof typeof userController, ApiInputDocumentation> =
 						values: Object.values(UserOperatorTypeEnum),
 						condition: 'only when role is operator',
 					},
+					password_expire_at: {
+						type: 'string',
+						format: 'date-time',
+						required: false,
+						condition:
+							'the date by which the user must change the password; past it the password no longer signs in',
+					},
 				},
 				sample: userInputPayloads.create,
 			},
@@ -164,6 +171,13 @@ export const docs: Record<keyof typeof userController, ApiInputDocumentation> =
 						required: false,
 						values: Object.values(UserOperatorTypeEnum),
 						condition: 'only when role is operator',
+					},
+					password_expire_at: {
+						type: 'string',
+						format: 'date-time',
+						required: false,
+						condition:
+							'null clears it; a password sent without it clears it too, one sent with it gets that deadline',
 					},
 				},
 				sample: userInputPayloads.update,

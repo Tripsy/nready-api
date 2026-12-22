@@ -60,6 +60,7 @@ export class AccountService {
 	): Promise<void> {
 		user.password = password; // Subscriber hashes it
 		user.password_updated_at = createCurrentDate();
+		user.password_expire_at = null;
 
 		await this.userService.update(user);
 

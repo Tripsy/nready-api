@@ -83,6 +83,20 @@ Only add methods to a feature's own `<feature>.policy.ts` for checks that don't 
 - Never return or log a raw password. The response envelope already redacts `password`/`password_confirm`/`password_new`/`password_current` from the echoed request body (`api.md` §2) - don't add a second redaction layer, but also don't bypass it by putting password data somewhere else in the response (e.g. `meta`).
 - `accountService.updatePassword(...)` is expected to also invalidate existing sessions where relevant (see `passwordRecoverChange`/`passwordUpdate` in `account.controller.ts`, which issue a fresh token after a password change) - a new password-changing flow should follow the same pattern rather than leaving old tokens valid.
 
+### 5.1. Password deadline (`user.password_expire_at`)
+
+The date by which the account must set or change its password; null when nothing is asked of it.
+
+- **Set** by an administrator on `POST /users` / `PUT /users/:id` - a temporary password handed out
+  with its expiry, a forced reset (a past date). `null` clears it on update.
+- **Enforced** at `login` only, after the password check: past the date a correct password answers 409
+  `password_expired`, and recovery is the way back. Open sessions keep working.
+- **Cleared** by every password write - `AccountService.updatePassword` (change, recovery) and
+  `UserService.updateData` (admin), unless that update also sends a date: a temporary password
+  handed out with its expiry. A new password-writing path must clear it too.
+- **Shown** by nready-ui above its header from 3 days before the date (`PasswordNotice`), read from
+  `res.locals.auth.password_expire_at`.
+
 ## 6. Rate Limiting
 
 `src/config/rate-limit.config.ts` defines three limiter types: `api` (the default) plus the stricter `authLogin` and `authDefault` - read the current numbers there.
@@ -147,8 +161,8 @@ against nothing. Every flow that assumes a password must handle its absence:
 
 - `login` → 400 `oauth_only_account` before `checkPassword` (otherwise the user is sent to reset a
   password that does not exist).
-- `passwordUpdate` → 400 `oauth_only_account`; setting a first password goes through password recovery,
-  which proves ownership by email instead.
+- `passwordUpdate` → sets a first password without `password_current`; the valid auth token is the bar,
+  as on `meDelete`. An account with a password must still send its current one.
 - `meDelete` → skips the password confirmation; the valid auth token is the same bar as every other `/me`.
 - `unlink` → 409 `oauth_unlink_last_credential` when the account has no password and this is its last
   identity, i.e. removing the only way in.

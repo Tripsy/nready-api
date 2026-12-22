@@ -15,6 +15,7 @@ import {
 import type { UserQuery } from '@/features/user/user.repository';
 import { UserService } from '@/features/user/user.service';
 import type { UserValidator } from '@/features/user/user.validator';
+import type { ValidatorOutput } from '@/shared/types/mock.type';
 import {
 	createMockRepository,
 	testServiceDelete,
@@ -157,4 +158,60 @@ describe('UserService', () => {
 		serviceUser,
 		userOutputPayloads.find,
 	);
+
+	describe('updateData - password deadline', () => {
+		const deadline = new Date('2027-01-15T10:00:00.000Z');
+
+		async function saved(
+			data: Partial<ValidatorOutput<UserValidator, 'update'>>,
+		): Promise<Partial<UserEntity>> {
+			jest.spyOn(serviceUser, 'findByEmail').mockResolvedValue(null);
+			jest.spyOn(
+				serviceAccountToken,
+				'removeAccountTokenForUser',
+			).mockResolvedValue();
+			mockUser.repository.save.mockResolvedValue(getUserEntityMock());
+
+			const entry = {
+				...getUserEntityMock(),
+				password_expire_at: deadline,
+			};
+
+			await serviceUser.updateData(entry, {
+				id: entry.id,
+				email: entry.email,
+				...data,
+			} as ValidatorOutput<UserValidator, 'update'>);
+
+			return mockUser.repository.save.mock.calls[0][0] as Partial<UserEntity>;
+		}
+
+		it('clears the deadline when a password is sent without one', async () => {
+			const entry = await saved({ password: 'Secure@123' });
+
+			expect(entry.password_expire_at).toBeNull();
+		});
+
+		it('keeps the deadline a password is sent with', async () => {
+			const next = new Date('2027-02-01T08:00:00.000Z');
+			const entry = await saved({
+				password: 'Secure@123',
+				password_expire_at: next,
+			});
+
+			expect(entry.password_expire_at).toBe(next);
+		});
+
+		it('clears the deadline on an explicit null', async () => {
+			const entry = await saved({ password_expire_at: null });
+
+			expect(entry.password_expire_at).toBeNull();
+		});
+
+		it('leaves the deadline alone when neither is sent', async () => {
+			const entry = await saved({ name: 'Renamed' });
+
+			expect(entry.password_expire_at).toBe(deadline);
+		});
+	});
 });

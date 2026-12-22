@@ -40,6 +40,7 @@ const authContextSample = {
 		article: ['read', 'find'],
 	},
 	has_password: true,
+	password_expire_at: null,
 	activeToken: getAuthValidTokenMock().ident,
 };
 
@@ -105,9 +106,13 @@ export const docs: Record<AccountAction, ApiInputDocumentation> = {
 		withAuthErrors: true,
 		withErrors: [400, 422],
 		request: {
-			notes: "A fresh token is issued and returned; the token the request was made with stays valid, as do the account's other sessions. A wrong `password_current` answers 400 with the message under `errors`, and an account created through social sign-in has none to send and answers 400 as well: it sets its first password through password recovery",
+			notes: "A fresh token is issued and returned; the token the request was made with stays valid, as do the account's other sessions. A wrong or missing `password_current` answers 400 with the message under `errors`. An account without a password (social sign-in) sends none and sets its first one here, the bearer token being the bar. Saving a password clears `password_expire_at`",
 			body: {
-				password_current: { type: 'string', required: true },
+				password_current: {
+					type: 'string',
+					required: false,
+					condition: 'required unless the account has no password',
+				},
 				password_new: {
 					type: 'string',
 					required: true,
