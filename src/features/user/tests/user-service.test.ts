@@ -183,7 +183,8 @@ describe('UserService', () => {
 				...data,
 			} as ValidatorOutput<UserValidator, 'update'>);
 
-			return mockUser.repository.save.mock.calls[0][0] as Partial<UserEntity>;
+			return mockUser.repository.save.mock
+				.calls[0][0] as Partial<UserEntity>;
 		}
 
 		it('clears the deadline when a password is sent without one', async () => {
