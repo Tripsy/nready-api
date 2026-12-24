@@ -6,9 +6,7 @@ import { roundMoney } from '@/helpers/shop.helper';
 export function withoutOptionAmounts(
 	options: readonly InvoiceLineOption[] | null | undefined,
 ): InvoiceLineOption[] | null {
-	return (
-		options?.map((option) => ({ ...option, price_delta: null })) ?? null
-	);
+	return options?.map((option) => ({ ...option, price_delta: null })) ?? null;
 }
 
 /**

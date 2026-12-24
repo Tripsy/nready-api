@@ -9,8 +9,8 @@ import type { InvoiceValidator } from '@/features/invoice/invoice.validator';
 import InvoiceLineEntity, {
 	InvoiceLineKindEnum,
 } from '@/features/invoice/invoice-line.entity';
-import { withoutOptionAmounts } from '@/features/invoice/invoice-line-option.helper';
 import { getInvoiceLineRepository } from '@/features/invoice/invoice-line.repository';
+import { withoutOptionAmounts } from '@/features/invoice/invoice-line-option.helper';
 import { cleanEntityCache } from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';

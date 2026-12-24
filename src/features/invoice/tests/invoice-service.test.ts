@@ -535,18 +535,21 @@ describe('InvoiceService', () => {
 			});
 
 			// A lower agreed price, and a bundle header, whose components carry the money
-			it.each([10, 0])('names them without amounts at a price of %d', async (price) => {
-				jest.spyOn(orderService, 'getLines').mockResolvedValue(
-					withOptions(price),
-				);
+			it.each([10, 0])(
+				'names them without amounts at a price of %d',
+				async (price) => {
+					jest.spyOn(orderService, 'getLines').mockResolvedValue(
+						withOptions(price),
+					);
 
-				const lines = await invoiceService.buildOrderLines(order);
+					const lines = await invoiceService.buildOrderLines(order);
 
-				expect(lines[0]?.options).toMatchObject([
-					{ label: 'Extra mozzarella', price_delta: null },
-					{ label: 'Prosciutto', price_delta: null },
-				]);
-			});
+					expect(lines[0]?.options).toMatchObject([
+						{ label: 'Extra mozzarella', price_delta: null },
+						{ label: 'Prosciutto', price_delta: null },
+					]);
+				},
+			);
 		});
 
 		/*
@@ -947,9 +950,7 @@ describe('InvoiceService', () => {
 
 		// Goods returned say what they were sold with; a price correction is not about the options
 		it('states the options on a quantity taken back, not on a value', async () => {
-			const options = [
-				{ label: 'Prosciutto', price_delta: 9 },
-			];
+			const options = [{ label: 'Prosciutto', price_delta: 9 }];
 
 			jest.spyOn(invoiceService, 'getLines').mockResolvedValue([
 				getInvoiceLineEntityMock({ ...parentLines[0], options }),
