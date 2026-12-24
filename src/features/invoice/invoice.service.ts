@@ -50,6 +50,10 @@ import {
 import InvoiceLineEntity, {
 	InvoiceLineKindEnum,
 } from '@/features/invoice/invoice-line.entity';
+import {
+	toInvoiceLineOptions,
+	withoutOptionAmounts,
+} from '@/features/invoice/invoice-line-option.helper';
 import { getInvoiceLineRepository } from '@/features/invoice/invoice-line.repository';
 import InvoicePaymentEntity from '@/features/invoice/invoice-payment.entity';
 import { getInvoicePaymentRepository } from '@/features/invoice/invoice-payment.repository';
@@ -653,6 +657,10 @@ export class InvoiceService {
 				product_id: orderLine.product_id,
 				variant_id: orderLine.variant_id,
 				label: label,
+				options: toInvoiceLineOptions(
+					orderLine.options,
+					input.unit_price,
+				),
 				quantity: quantity,
 				unit_price: input.unit_price,
 				vat_rate: input.vat_rate,
@@ -680,6 +688,7 @@ export class InvoiceService {
 				: InvoiceLineKindEnum.ADJUSTMENT,
 			shipping_id: isShipping ? source.id : null,
 			label: line.label,
+			options: line.options ? [...line.options] : null,
 			quantity: line.quantity,
 			unit_price: line.unit_price,
 			vat_rate: line.vat_rate,
@@ -1129,6 +1138,7 @@ export class InvoiceService {
 					'invoice_line.kind',
 					'invoice_line.is_value_reversal',
 					'invoice_line.label',
+					'invoice_line.options',
 					'invoice_line.quantity',
 					'invoice_line.unit_price',
 					'invoice_line.vat_rate',
@@ -1624,6 +1634,7 @@ export class InvoiceService {
 			product_id: line.product_id,
 			variant_id: line.variant_id,
 			label: line.label,
+			options: line.options ?? null,
 			quantity: quantity,
 			unit_price: input.unit_price,
 			vat_rate: input.vat_rate,
@@ -2088,6 +2099,10 @@ export class InvoiceService {
 				}
 
 				this.assertWithinCap(line.id, input, caps.get(line.id));
+
+				if (Number(line.unit_price) !== item.unit_price) {
+					line.options = withoutOptionAmounts(line.options);
+				}
 
 				Object.assign(line, {
 					quantity: item.quantity,

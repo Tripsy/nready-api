@@ -3,8 +3,11 @@ import type { EntityTarget, ObjectLiteral } from 'typeorm';
 import ClientEntity from '@/features/client/client.entity';
 import { documentSeriesService } from '@/features/document-series/document-series.service';
 import OrderEntity, { OrderStatusEnum } from '@/features/order/order.entity';
+import { orderService } from '@/features/order/order.service';
 import OrderLineEntity from '@/features/order/order-line.entity';
-import SubscriptionEntity from '@/features/subscription/subscription.entity';
+import SubscriptionEntity, {
+	SubscriptionStatusEnum,
+} from '@/features/subscription/subscription.entity';
 import type { SubscriptionQuery } from '@/features/subscription/subscription.repository';
 import { SubscriptionService } from '@/features/subscription/subscription.service';
 import type { SubscriptionValidator } from '@/features/subscription/subscription.validator';
@@ -96,6 +99,70 @@ describe('SubscriptionService', () => {
 				),
 		};
 	}
+
+	describe('findBillable', () => {
+		const subscription = {
+			id: mockId(1),
+			order_id: mockId(11),
+			order_line_id: mockId(10),
+			ref_code: 'S',
+			ref_number: 11,
+			status: SubscriptionStatusEnum.ACTIVE,
+			price: 120,
+			quantity: 1,
+			vat_rate: 21,
+			interval_unit: 'year',
+			interval_count: 1,
+			current_period_end: new Date('2027-12-24T12:00:00Z'),
+		} as unknown as SubscriptionEntity;
+
+		const sold = {
+			...line,
+			label: 'Support plan',
+			price: 120,
+			options: [
+				{ label: 'Priority support', price_delta: 49, currency: 'EUR' },
+			],
+		};
+
+		const billableLine = async (
+			changes: Partial<SubscriptionEntity>,
+			lines: object[],
+		) => {
+			mockSubscription.query.first.mockResolvedValue({
+				...subscription,
+				...changes,
+			} as SubscriptionEntity);
+			jest.spyOn(orderService, 'getLines').mockResolvedValue(
+				lines as Awaited<ReturnType<typeof orderService.getLines>>,
+			);
+
+			return (await service.findBillable(mockId(1)))?.lines[0];
+		};
+
+		it('names the product and the options it renews with', async () => {
+			await expect(billableLine({}, [sold])).resolves.toMatchObject({
+				label: 'subscription.label.renewal_product',
+				unit_price: 120,
+				options: [{ label: 'Priority support', price_delta: 49 }],
+			});
+		});
+
+		it('leaves the amounts out when the price was edited', async () => {
+			const billed = await billableLine({ price: 100 }, [sold]);
+
+			expect(billed?.options).toEqual([
+				{ label: 'Priority support', price_delta: null },
+			]);
+		});
+
+		it('falls back to the reference when its order line is gone', async () => {
+			await expect(billableLine({}, [])).resolves.toMatchObject({
+				label: 'subscription.label.renewal',
+				options: null,
+			});
+		});
+	});
 
 	describe('create - by hand', () => {
 		// A draft is read like any other plan, so it answers for itself rather than as missing

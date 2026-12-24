@@ -479,6 +479,76 @@ describe('InvoiceService', () => {
 			jest.spyOn(orderService, 'getLines').mockResolvedValue(orderLines);
 		});
 
+		describe('options', () => {
+			const withOptions = (price: number) =>
+				[
+					{
+						...orderLines[1],
+						price: price,
+						options: [
+							{
+								option_id: mockId(7),
+								label: 'Extra mozzarella',
+								price_delta: 6,
+								currency: 'RON',
+							},
+							{
+								option_id: mockId(8),
+								label: 'Prosciutto',
+								price_delta: 9,
+								currency: 'RON',
+							},
+						],
+					},
+				] as unknown as typeof orderLines;
+
+			beforeEach(() => {
+				jest.spyOn(
+					invoiceService,
+					'getBilledQuantities',
+				).mockResolvedValue(new Map());
+			});
+
+			it('states them on the line without adding to its figures', async () => {
+				jest.spyOn(orderService, 'getLines').mockResolvedValue(
+					withOptions(60),
+				);
+
+				const lines = await invoiceService.buildOrderLines(order);
+
+				expect(lines).toHaveLength(1);
+				expect(lines[0]).toMatchObject({
+					line_net: 60,
+					line_vat: 12.6,
+					line_total: 72.6,
+					options: [
+						{
+							label: 'Extra mozzarella',
+							price_delta: 6,
+						},
+						{
+							label: 'Prosciutto',
+							price_delta: 9,
+						},
+					],
+				});
+			});
+
+			// A lower agreed price, and a bundle header, whose components carry the money
+			it.each([10, 0])('names them without amounts at a price of %d', async (price) => {
+				jest.spyOn(orderService, 'getLines').mockResolvedValue(
+					withOptions(price),
+				);
+
+				const lines = await invoiceService.buildOrderLines(order);
+
+				expect(lines[0]?.options).toMatchObject([
+					{ label: 'Extra mozzarella', price_delta: null },
+					{ label: 'Prosciutto', price_delta: null },
+				]);
+			});
+		});
+
 		/*
 		 * The goods only: each movement is billed on a `shipping` document of its own, so a
 		 * delivery never shows up as a line of the order's document - and is never billed twice.
@@ -873,6 +943,35 @@ describe('InvoiceService', () => {
 				discount_reduction: 5,
 				line_net: 45,
 			});
+		});
+
+		// Goods returned say what they were sold with; a price correction is not about the options
+		it('states the options on a quantity taken back, not on a value', async () => {
+			const options = [
+				{ label: 'Prosciutto', price_delta: 9 },
+			];
+
+			jest.spyOn(invoiceService, 'getLines').mockResolvedValue([
+				getInvoiceLineEntityMock({ ...parentLines[0], options }),
+			]);
+			reversedSoFar([]);
+
+			const persist = persisted();
+
+			for (const by of [{ quantity: 4 }, { amount: 10 }]) {
+				await invoiceService.createReversal(parent, {
+					id: parent.id,
+					lines: [pick(mockId(10), by)],
+					notes: undefined,
+				});
+			}
+
+			const [byQuantity, byValue] = persist.mock.calls.map(
+				([data]) => data.lines[0],
+			);
+
+			expect(byQuantity?.options).toEqual(options);
+			expect(byValue?.options ?? null).toBeNull();
 		});
 
 		// A price correction: one unit worth the net amount, VAT at the line's rate, no source row
@@ -1709,6 +1808,36 @@ describe('InvoiceService', () => {
 				kind: InvoiceLineKindEnum.ADJUSTMENT,
 				line_total: 0.5,
 			});
+		});
+
+		it('keeps the option names but not their amounts once repriced', async () => {
+			const options = [{ label: 'Prosciutto', price_delta: 60 }];
+			const repriced = getInvoiceLineEntityMock({
+				id: mockId(7),
+				options,
+			});
+			const requantified = getInvoiceLineEntityMock({
+				id: mockId(8),
+				options,
+			});
+			const repository = arrange([repriced, requantified]);
+
+			await invoiceService.updateData(draft(), {
+				id: mockId(1),
+				lines: [
+					{ ...asItem(repriced), unit_price: 80 },
+					{ ...asItem(requantified), quantity: 1 },
+				],
+			} as never);
+
+			const saved = repository.save.mock.calls.at(-1)?.[0] as
+				| InvoiceLineEntity[]
+				| undefined;
+
+			expect(saved?.map((line) => line.options)).toEqual([
+				[{ label: 'Prosciutto', price_delta: null }],
+				options,
+			]);
 		});
 
 		// A product line bills no more of its order line than is left, checked before any write

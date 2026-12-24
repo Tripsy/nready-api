@@ -31,7 +31,8 @@
 		"delete_running": "Only a canceled or expired subscription can be deleted - cancel it first"
 	},
 	"label": {
-		"renewal": "Subscription {{reference}}, {{start}} - {{end}}"
+		"renewal": "Subscription {{reference}}, {{start}} - {{end}}",
+		"renewal_product": "{{product}} - subscription {{reference}}, {{start}} - {{end}}"
 	},
 	"success": {
 		"create": "Subscription created successfully",

@@ -9,7 +9,12 @@ import {
 	documentSeriesService,
 } from '@/features/document-series/document-series.service';
 import type { BillableSource } from '@/features/invoice/invoice.hooks';
+import {
+	toInvoiceLineOptions,
+	withoutOptionAmounts,
+} from '@/features/invoice/invoice-line-option.helper';
 import OrderEntity, { OrderStatusEnum } from '@/features/order/order.entity';
+import { orderService } from '@/features/order/order.service';
 import OrderLineEntity from '@/features/order/order-line.entity';
 import SubscriptionEntity, {
 	STATUS_TRANSITIONS,
@@ -613,7 +618,7 @@ export class SubscriptionService {
 	 * @description Used by the billable source provider - `subscription.bootstrap.ts`
 	 *
 	 * The subscription as `invoice` bills it: one line for the next period at the copied terms,
-	 * labeled with the reference and the dates so the document says what it is for. Null when it
+	 * labeled with the product, its options, the reference and the dates so the document says what it is for. Null when it
 	 * is not `active` - a paused or ended subscription bills nothing, by the cron or by hand.
 	 */
 	public async findBillable(id: EntityId): Promise<BillableSource | null> {
@@ -628,16 +633,37 @@ export class SubscriptionService {
 
 		const period = this.getNextPeriod(entry);
 
+		// The line it was sold on names the product and its options; it may be gone, or belong to
+		// a product since stripped of its content
+		const line = (await orderService.getLines(entry.order_id)).find(
+			(row) => row.id === entry.order_line_id,
+		);
+
+		const options = toInvoiceLineOptions(line?.options, entry.price);
+
+		// An operator may have set another price since, which the amounts would not explain
+		const isPricedAsSold = line && Number(line.price) === entry.price;
+
+		const labelVars = {
+			reference: `${entry.ref_code}-${entry.ref_number}`,
+			start: formatDate(period.start, 'default') ?? '',
+			end: formatDate(period.end, 'default') ?? '',
+		};
+
 		return {
 			id: entry.id,
 			order_id: entry.order_id,
 			lines: [
 				{
-					label: lang('subscription.label.renewal', {
-						reference: `${entry.ref_code}-${entry.ref_number}`,
-						start: formatDate(period.start, 'default') ?? '',
-						end: formatDate(period.end, 'default') ?? '',
-					}),
+					label: line?.label
+						? lang('subscription.label.renewal_product', {
+								...labelVars,
+								product: line.label,
+							})
+						: lang('subscription.label.renewal', labelVars),
+					options: isPricedAsSold
+						? options
+						: withoutOptionAmounts(options),
 					quantity: entry.quantity,
 					unit_price: entry.price,
 					vat_rate: entry.vat_rate,
