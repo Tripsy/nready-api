@@ -22,7 +22,8 @@
 		"invalid_oauth_redirect_uri": "Invalid redirect URI",
 		"oauth_email_missing": "The provider did not share an email address. Register with an email instead",
 		"oauth_email_unverified": "The email address on the provider account is not verified",
-		"oauth_only_account": "This account uses social sign-in. Use the social button, or set a password through password recovery",
+		"oauth_only_account": "This account has no password yet. Use social sign-in, or set a password through password recovery",
+		"password_expired": "Your password has expired. Set a new one through password recovery",
 		"oauth_not_linked": "This provider is not linked to your account",
 		"oauth_unlink_last_credential": "Set a password before unlinking your only sign-in method"
 	},

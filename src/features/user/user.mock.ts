@@ -14,6 +14,7 @@ export function getUserEntityMock(): UserEntity {
 		email_verified_at: null,
 		password: 'hashed_password',
 		password_updated_at: createPastDate(86400),
+		password_expire_at: null,
 		language: 'en',
 		status: UserStatusEnum.INACTIVE,
 		role: UserRoleEnum.MEMBER,
@@ -34,6 +35,7 @@ export const userInputPayloads = {
 		status: UserStatusEnum.PENDING, // optional, default anyway
 		role: UserRoleEnum.MEMBER, // optional, default anyway
 		operator_type: null, // correct for non-operator
+		password_expire_at: undefined,
 	},
 	update: {
 		id: mockId(1),
@@ -45,6 +47,7 @@ export const userInputPayloads = {
 		status: UserStatusEnum.PENDING, // optional, default anyway
 		role: UserRoleEnum.MEMBER, // optional, default anyway
 		operator_type: null, // correct for non-operator
+		password_expire_at: '2027-01-15T10:00:00.000Z', // a temporary password's deadline; null clears it
 	},
 	find: {
 		page: 1,

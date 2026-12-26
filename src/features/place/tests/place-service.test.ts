@@ -1,6 +1,7 @@
 import { expect, jest } from '@jest/globals';
 
 import type PlaceEntity from '@/features/place/place.entity';
+import { PlaceTypeEnum } from '@/features/place/place.entity';
 import {
 	getPlaceEntityMock,
 	placeInputPayloads,
@@ -77,4 +78,34 @@ describe('PlaceService', () => {
 	});
 
 	testServiceRestore<PlaceEntity, PlaceQuery>(mockPlace.query, servicePlace);
+
+	describe('replace', () => {
+		it('refuses to replace a place with itself', async () => {
+			const findById = jest.spyOn(servicePlace, 'findById');
+
+			await expect(
+				servicePlace.replace(mockId(1), mockId(1)),
+			).rejects.toThrow('place.error.replace_same');
+
+			expect(findById).not.toHaveBeenCalled();
+		});
+
+		it('refuses a replacement of another type', async () => {
+			jest.spyOn(servicePlace, 'findById')
+				.mockResolvedValueOnce({
+					...getPlaceEntityMock(),
+					id: mockId(2),
+					place_type: PlaceTypeEnum.CITY,
+				})
+				.mockResolvedValueOnce({
+					...getPlaceEntityMock(),
+					id: mockId(3),
+					place_type: PlaceTypeEnum.REGION,
+				});
+
+			await expect(
+				servicePlace.replace(mockId(2), mockId(3)),
+			).rejects.toThrow('place.error.replace_type_mismatch');
+		});
+	});
 });

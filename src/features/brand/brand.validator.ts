@@ -27,6 +27,7 @@ const validatorMessages = [
 	'invalid_name',
 	'invalid_slug',
 	'invalid_brand_type',
+	'invalid_replacement_id',
 ] as const;
 
 export class BrandValidator extends BaseValidator<typeof validatorMessages> {
@@ -117,6 +118,13 @@ export class BrandValidator extends BaseValidator<typeof validatorMessages> {
 
 	readonly restore = z.object({
 		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
+	});
+
+	readonly replace = z.object({
+		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
+		replacement_id: this.validateId(
+			this.getMessage('invalid_replacement_id'),
+		),
 	});
 
 	readonly find = this.validateFind({

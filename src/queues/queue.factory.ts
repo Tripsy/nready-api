@@ -2,6 +2,7 @@ import { Queue } from 'bullmq';
 import { getRedisClient } from '@/config/init-redis.config';
 import { Configuration } from '@/config/settings.config';
 import { getSystemLogger } from '@/providers/logger.provider';
+import { getQueuePrefix } from '@/queues/queue.prefix';
 
 type QueueInstances = Map<string, Queue>;
 
@@ -18,6 +19,7 @@ export const queueFactory = {
 		if (!queue) {
 			queue = new Queue(name, {
 				connection: getRedisClient(),
+				prefix: getQueuePrefix(),
 			});
 
 			instances.set(name, queue);

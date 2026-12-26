@@ -67,7 +67,9 @@ async function getUserPermissions(user_id: EntityId) {
  * The password hash is reduced to `has_password` before caching: `meDetails` serializes the whole
  * auth object into the `/account/me` response, so the hash must not be in it - and this way it
  * never reaches Redis either. The frontend needs the boolean to tell a social-only account (no
- * password to change, none to confirm on delete) from a normal one. A missing user is not cached; the session is discarded on that answer anyway.
+ * password to change, none to confirm on delete) from a normal one. `password_expire_at` drives
+ * the UI's "set / change your password" notice. A missing user is not cached; the session is
+ * discarded on that answer anyway.
  */
 async function getUserContext(user_id: EntityId) {
 	const cacheKey = cacheProvider.buildKey(
@@ -86,6 +88,7 @@ async function getUserContext(user_id: EntityId) {
 				'email_verified_at',
 				'password',
 				'password_updated_at',
+				'password_expire_at',
 				'language',
 				'role',
 				'operator_type',

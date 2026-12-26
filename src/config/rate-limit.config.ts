@@ -68,6 +68,7 @@ const configs: Record<
 		message: string;
 		limit: number;
 		scope: RateLimitScope;
+		skipSuccessfulRequests?: boolean;
 	}
 > = {
 	api: {
@@ -81,6 +82,9 @@ const configs: Record<
 		...baseConfig,
 		limit: 10,
 		scope: 'ip',
+		// Only failed attempts (status 400 and up) use up the budget, so people signing in
+		// normally from one office or mobile carrier address do not lock each other out
+		skipSuccessfulRequests: true,
 		message: 'shared.rate_limit.message.login',
 	},
 	authDefault: {
@@ -98,13 +102,14 @@ const configs: Record<
  * corrects what the published reference promises.
  */
 export function describeRateLimit(type: RateLimiterType): string {
-	const { limit, windowMs, scope } = configs[type];
+	const { limit, windowMs, scope, skipSuccessfulRequests } = configs[type];
+	const counted = skipSuccessfulRequests ? 'failed requests' : 'requests';
 	const per =
 		scope === 'user'
 			? 'per user, or per IP address for visitors'
 			: 'per IP address';
 
-	return `${limit} requests per ${windowMs / 60000} minutes ${per}`;
+	return `${limit} ${counted} per ${windowMs / 60000} minutes ${per}`;
 }
 
 export function getRateLimiter(type: RateLimiterType = 'api') {

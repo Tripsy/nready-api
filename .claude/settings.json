@@ -8,17 +8,6 @@
 		"pr": ""
 	},
 	"hooks": {
-		"SessionStart": [
-			{
-				"hooks": [
-					{
-						"type": "command",
-						"command": "f=\"$CLAUDE_PROJECT_DIR/TODO.md\"; [ -s \"$f\" ] || exit 0; jq -Rs '{suppressOutput:true,systemMessage:(\"TODO\\n\" + .)}' < \"$f\"",
-						"statusMessage": "Reading TODO.md"
-					}
-				]
-			}
-		],
 		"PreToolUse": [
 			{
 				"matcher": "Bash",
@@ -81,7 +70,6 @@
 			"Bash(find * -delete*)",
 			"Bash(find * -exec*)",
 			"Bash(find * -execdir*)",
-			"Bash(git push:*)",
 			"Bash(rm:*)"
 		]
 	}

@@ -775,6 +775,10 @@ export class ProductValidator extends BaseValidator<typeof validatorMessages> {
 		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
 	});
 
+	readonly deletedVariants = z.object({
+		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
+	});
+
 	readonly workflowUpdate = z.object({
 		id: this.validateId(this.getMessage('invalid_id', { name: 'id' })),
 		workflow: this.validateEnum(

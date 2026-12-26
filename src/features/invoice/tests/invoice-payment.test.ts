@@ -157,7 +157,7 @@ describe('InvoicePaymentService.settleClient', () => {
 		const touched = await invoicePaymentService.settleClient(mockId(1));
 
 		expect(manager.query).toHaveBeenCalledWith(
-			'SELECT pg_advisory_xact_lock(hashtext($1), $2)',
+			'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2::text))',
 			['invoice_payment.client', mockId(1)],
 		);
 		expect(allocate.mock.calls.map((call) => call.slice(1))).toEqual([

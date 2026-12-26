@@ -1,4 +1,5 @@
 import type { DeepPartial } from 'typeorm';
+import dataSource from '@/config/data-source.config';
 import { lang } from '@/config/message.setup';
 import { CustomError, NotFoundError } from '@/exceptions';
 import {
@@ -8,6 +9,7 @@ import {
 import UserEntity, {
 	STATUS_TRANSITIONS,
 	type UserStatus,
+	UserStatusEnum,
 } from '@/features/user/user.entity';
 import { notifyUserChanged } from '@/features/user/user.hooks';
 import { getUserRepository } from '@/features/user/user.repository';
@@ -48,6 +50,7 @@ export class UserService {
 			password: data.password,
 			status: data.status,
 			role: data.role,
+			password_expire_at: data.password_expire_at ?? null,
 
 			...(data.role === UserRoleEnum.OPERATOR &&
 				data.operator_type && {
@@ -122,6 +125,12 @@ export class UserService {
 
 		Object.assign(entry, pickValuesFromObject(data, paramsUpdateList));
 
+		// A new password meets whatever deadline the old one carried, unless the same update
+		// sets one - an administrator handing out a temporary password with its expiry
+		if (data.password && data.password_expire_at === undefined) {
+			entry.password_expire_at = null;
+		}
+
 		return this.update(entry);
 	}
 
@@ -138,6 +147,48 @@ export class UserService {
 		entry.status = newStatus;
 
 		await this.update(entry);
+	}
+
+	/**
+	 * Activates a `pending` account and stamps `email_verified_at`. Single-use: the row is read
+	 * `FOR UPDATE` and only while still `pending`, so of two confirmations racing for the same
+	 * account the second waits on the lock, then finds it active - only one caller is told it
+	 * activated the account, which the email confirmation relies on to issue at most one
+	 * session per link.
+	 *
+	 * Written through `save`, not a criteria `update`: `UserSubscriber.afterUpdate` reads the id
+	 * and the old status from the loaded row, which a criteria update does not hand it - and its
+	 * status branch is what emits `userRegistered`, sending the welcome email. The emit runs
+	 * before the commit, as on every other user save; the row is already decided by then.
+	 *
+	 * @returns `false` when the account was no longer pending
+	 */
+	public async activatePending(id: EntityId): Promise<boolean> {
+		const activated = await dataSource.transaction(async (manager) => {
+			const pending = await manager.findOne(UserEntity, {
+				select: { id: true },
+				where: { id, status: UserStatusEnum.PENDING },
+				lock: { mode: 'pessimistic_write' },
+			});
+
+			if (!pending) {
+				return false;
+			}
+
+			await manager.save(UserEntity, {
+				id,
+				status: UserStatusEnum.ACTIVE,
+				email_verified_at: new Date(),
+			});
+
+			return true;
+		});
+
+		if (activated) {
+			await cleanEntityCache(UserEntity, id);
+		}
+
+		return activated;
 	}
 
 	public async delete(id: EntityId) {

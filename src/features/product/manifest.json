@@ -31,6 +31,7 @@
 		"invoice",
 		"order-settlement",
 		"warehouse-movement",
-		"order-return"
+		"order-return",
+		"subscription"
 	]
 }

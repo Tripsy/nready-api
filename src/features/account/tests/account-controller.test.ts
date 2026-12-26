@@ -3,6 +3,7 @@ import { jest } from '@jest/globals';
 import type { Express } from 'express';
 import request from 'supertest';
 import { createApp } from '@/app';
+import { Configuration } from '@/config/settings.config';
 import { NotFoundError } from '@/exceptions';
 import {
 	getAccountTokenMock,
@@ -549,19 +550,47 @@ describe(`${controller} - emailConfirm`, () => {
 		}, response);
 	});
 
-	it('should return success', async () => {
+	const nowSeconds = (): number => Math.floor(Date.now() / 1000);
+
+	const mockPendingConfirmation = (iat?: number) => {
 		jest.spyOn(
 			accountService,
 			'determineConfirmationTokenPayload',
-		).mockReturnValue(mockConfirmationTokenPayload);
+		).mockReturnValue({ ...mockConfirmationTokenPayload, iat });
 
 		jest.spyOn(userService, 'findById').mockResolvedValue({
 			...getUserEntityMock(),
 			status: UserStatusEnum.PENDING,
 		});
+	};
 
-		jest.spyOn(userService, 'update').mockResolvedValue(
-			getUserEntityMock(),
+	it('should fail - already_active when a concurrent confirmation won', async () => {
+		mockPendingConfirmation(nowSeconds());
+
+		jest.spyOn(userService, 'activatePending').mockResolvedValue(false);
+		const setupSpy = jest.spyOn(accountTokenService, 'setupAuthToken');
+
+		const response = await request(app).post(link).send();
+
+		withDebugResponse(() => {
+			expect(response.status).toBe(400);
+			expect(response.body).toHaveProperty(
+				'message',
+				'account.error.already_active',
+			);
+			expect(setupSpy).not.toHaveBeenCalled();
+		}, response);
+	});
+
+	it('should return success and sign the user in', async () => {
+		mockPendingConfirmation(nowSeconds());
+
+		jest.spyOn(userService, 'activatePending').mockResolvedValue(true);
+		jest.spyOn(accountTokenService, 'getAuthValidTokens').mockResolvedValue(
+			[],
+		);
+		jest.spyOn(accountTokenService, 'setupAuthToken').mockResolvedValue(
+			'auth_token',
 		);
 
 		const response = await request(app).post(link).send();
@@ -573,6 +602,77 @@ describe(`${controller} - emailConfirm`, () => {
 				'message',
 				'account.success.email_confirmed',
 			);
+			expect(response.body.data).toEqual({ token: 'auth_token' });
+		}, response);
+	});
+
+	it('should return success without a session for a link older than the login window', async () => {
+		mockPendingConfirmation(
+			nowSeconds() -
+				Configuration.get('user.emailConfirmationLoginWindow') -
+				60,
+		);
+
+		jest.spyOn(userService, 'activatePending').mockResolvedValue(true);
+		const setupSpy = jest.spyOn(accountTokenService, 'setupAuthToken');
+
+		const response = await request(app).post(link).send();
+
+		withDebugResponse(() => {
+			expect(response.status).toBe(200);
+			expect(response.body).not.toHaveProperty('data');
+			expect(setupSpy).not.toHaveBeenCalled();
+		}, response);
+	});
+
+	it('should return success without a session when the session limit is reached', async () => {
+		mockPendingConfirmation(nowSeconds());
+
+		jest.spyOn(userService, 'activatePending').mockResolvedValue(true);
+		jest.spyOn(accountTokenService, 'getAuthValidTokens').mockResolvedValue(
+			Array.from(
+				{ length: Configuration.get('user.maxActiveSessions') },
+				() => getAuthValidTokenMock(),
+			),
+		);
+		const setupSpy = jest.spyOn(accountTokenService, 'setupAuthToken');
+
+		const response = await request(app).post(link).send();
+
+		withDebugResponse(() => {
+			expect(response.status).toBe(200);
+			expect(response.body).not.toHaveProperty('data');
+			expect(setupSpy).not.toHaveBeenCalled();
+		}, response);
+	});
+
+	it('should update the email without a session', async () => {
+		jest.spyOn(
+			accountService,
+			'determineConfirmationTokenPayload',
+		).mockReturnValue({
+			...mockConfirmationTokenPayload,
+			user_email_new: 'new@example.com',
+			iat: nowSeconds(),
+		});
+		jest.spyOn(userService, 'findById').mockResolvedValue(
+			getUserEntityMock(),
+		);
+		jest.spyOn(userService, 'update').mockResolvedValue(
+			getUserEntityMock(),
+		);
+		const setupSpy = jest.spyOn(accountTokenService, 'setupAuthToken');
+
+		const response = await request(app).post(link).send();
+
+		withDebugResponse(() => {
+			expect(response.status).toBe(200);
+			expect(response.body).toHaveProperty(
+				'message',
+				'account.success.email_updated',
+			);
+			expect(response.body).not.toHaveProperty('data');
+			expect(setupSpy).not.toHaveBeenCalled();
 		}, response);
 	});
 });

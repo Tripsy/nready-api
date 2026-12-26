@@ -86,17 +86,16 @@ docker compose up                     # start container (requires external `deve
 docker exec -it $DOCKER_CONTAINER /bin/bash
 ```
 
-**Both dev servers (this API and `../nready-ui`) are driven by `/dev-stack`** -
-`.claude/scripts/dev-stack.sh start|stop|down|restart|status|logs|doctor [api|ui|all]`. It brings
-the containers up, launches `pnpm run dev` detached in each, waits on the health endpoints and
-writes `<project>/logs/dev.log` (gitignored, readable from the host). Use it instead of
-`docker exec -it … pnpm run dev`, which blocks the session and leaves no log to diagnose from.
+**Both dev servers (this API and `../nready-ui`) are driven by `/dev-stack`** - a user-level skill,
+its settings in the `devStack` block in the gitignored `.claude/settings.local.json`. It brings the
+containers up, launches `pnpm run dev` detached in each, waits on the health endpoints and writes
+`<project>/logs/dev.log` (gitignored, readable from the host). Use it instead of `docker exec -it …
+pnpm run dev`, which blocks the session and leaves no log to diagnose from.
 
 **UI serving Next's own 404 for dynamic routes while static pages load** (`/account/orders/:id`,
 `/status/:type`) is a corrupted Turbopack cache, usually after the container ran out of memory
-(`dev-stack.sh doctor ui` shows `oom=true`). A restart - even a container `down`/`start` - does not
-clear it: `dev-stack.sh stop ui`, `docker exec nready-ui.test rm -rf /var/www/html/.next`, then
-`dev-stack.sh start ui`.
+(`/dev-stack doctor ui` shows `oom=true`). A restart - even a container `down`/`start` - does not
+clear it: `/dev-stack clean ui` drops `.next` and restarts the dev server if it was running.
 
 ## Commands
 
@@ -287,7 +286,7 @@ change (controller, routes, entity/enum) needs the matching change there; see
 - Skip tests after applying changes. Run tests only on demand or before git push commands. When
   running tests, scope them to the changed files in the current diff rather than the full suite,
   unless a full run is requested.
-- Do not run biome after applying changes. Run it only on demand or before git commit commands.
+- Do not run biome after applying changes. Run it only on demand; before a push the `pre-push` skill runs it.
 - **Never commit onto `main`.** GitHub refuses a direct push to it, so a commit made there has to be
   moved off before it can go anywhere. If the current branch is `main` when a commit is requested,
   create the branch first (`git switch -c <type>/<short-name>`) and commit on that.

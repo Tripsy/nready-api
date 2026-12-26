@@ -51,6 +51,10 @@ import InvoiceLineEntity, {
 	InvoiceLineKindEnum,
 } from '@/features/invoice/invoice-line.entity';
 import { getInvoiceLineRepository } from '@/features/invoice/invoice-line.repository';
+import {
+	toInvoiceLineOptions,
+	withoutOptionAmounts,
+} from '@/features/invoice/invoice-line-option.helper';
 import InvoicePaymentEntity from '@/features/invoice/invoice-payment.entity';
 import { getInvoicePaymentRepository } from '@/features/invoice/invoice-payment.repository';
 import InvoiceSourceEntity, {
@@ -653,6 +657,10 @@ export class InvoiceService {
 				product_id: orderLine.product_id,
 				variant_id: orderLine.variant_id,
 				label: label,
+				options: toInvoiceLineOptions(
+					orderLine.options,
+					input.unit_price,
+				),
 				quantity: quantity,
 				unit_price: input.unit_price,
 				vat_rate: input.vat_rate,
@@ -680,6 +688,7 @@ export class InvoiceService {
 				: InvoiceLineKindEnum.ADJUSTMENT,
 			shipping_id: isShipping ? source.id : null,
 			label: line.label,
+			options: line.options ? [...line.options] : null,
 			quantity: line.quantity,
 			unit_price: line.unit_price,
 			vat_rate: line.vat_rate,
@@ -699,8 +708,8 @@ export class InvoiceService {
 	 * - `shipping` / `subscription` - the row named by `shipping_id` / `subscription_id`, with the
 	 *   lines its provider states (`buildSourceLines`). Refused when no provider is registered for
 	 *   the type, when the row does not belong to the order or cannot be billed, and - for a row
-	 *   billed once - when a live document already bills it. A subscription brings no lines yet:
-	 *   a period is itemized by hand as `adjustment` lines.
+	 *   billed once - when a live document already bills it. A subscription is billed once per
+	 *   period, so a live document never blocks the next one.
 	 *
 	 * The order is required for all three - it names who is billed, and in which currency.
 	 */
@@ -728,6 +737,21 @@ export class InvoiceService {
 
 		const orderLines = await orderService.getLines(order.id);
 		const totals = orderService.computeTotals(orderLines);
+		const currency = totals.currency || Configuration.currency();
+
+		/*
+		 * A subscription period is billed long after the order, so it converts at the rate of the
+		 * day it is raised - the order's rate would book every renewal at what the money was worth
+		 * on the first. Its price is in the order's currency (copied off the line), so only the
+		 * rate moves. Resolved here rather than on issue: the renewal cron raises and issues in
+		 * one run, and a draft raised by hand is converted at the day it was drawn up, like every
+		 * other document. An unpublished currency refuses the raise, which the cron records as a
+		 * failed attempt.
+		 */
+		const exchangeRate =
+			scope === InvoiceScopeEnum.SUBSCRIPTION
+				? await orderService.resolveExchangeRate(currency)
+				: totals.exchange_rate;
 
 		return this.persist({
 			entry: {
@@ -743,10 +767,10 @@ export class InvoiceService {
 						: null,
 				scope: scope,
 				status: InvoiceStatusEnum.DRAFT,
-				// The order's own currency and rate: its line figures mean nothing in another
-				// one, and no rate on either row converts between the two for the order's date
-				currency: totals.currency || Configuration.currency(),
-				exchange_rate: totals.exchange_rate,
+				// The order's own currency: its line figures mean nothing in another one, and no
+				// rate on either row converts between the two
+				currency: currency,
+				exchange_rate: exchangeRate,
 				due_at: data.due_at ?? null,
 				notes: data.notes ?? null,
 			},
@@ -1114,6 +1138,7 @@ export class InvoiceService {
 					'invoice_line.kind',
 					'invoice_line.is_value_reversal',
 					'invoice_line.label',
+					'invoice_line.options',
 					'invoice_line.quantity',
 					'invoice_line.unit_price',
 					'invoice_line.vat_rate',
@@ -1609,6 +1634,7 @@ export class InvoiceService {
 			product_id: line.product_id,
 			variant_id: line.variant_id,
 			label: line.label,
+			options: line.options ?? null,
 			quantity: quantity,
 			unit_price: input.unit_price,
 			vat_rate: input.vat_rate,
@@ -2073,6 +2099,10 @@ export class InvoiceService {
 				}
 
 				this.assertWithinCap(line.id, input, caps.get(line.id));
+
+				if (Number(line.unit_price) !== item.unit_price) {
+					line.options = withoutOptionAmounts(line.options);
+				}
 
 				Object.assign(line, {
 					quantity: item.quantity,

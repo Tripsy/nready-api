@@ -38,6 +38,11 @@ export default async () => {
 				method: 'patch',
 				handlers: [validateParamsWhenId('id')],
 			},
+			replace: {
+				path: '/:id/replace',
+				method: 'patch',
+				handlers: [validateParamsWhenId('id')],
+			},
 			find: {
 				path: '',
 				method: 'get',

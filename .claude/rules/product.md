@@ -189,7 +189,9 @@ Customer orders **one 32 cm Margherita, stuffed crust, extra mozzarella and pros
 
 **`price * quantity` is the line figure before discounts**, and the deltas must never be added to
 it again - `OrderService.computeTotals` and `OrderDiscountService` both read `price` that way. The
-snapshots are there so an invoice can say *why* the figure is 68, not to compute it. The variant
+snapshots are there so an invoice can say *why* the figure is 68, not to compute it - it freezes
+them as `invoice_line.options` (`invoice-line-option.helper.ts`), names only on a bundle header or
+under a price they do not explain. The variant
 price alone is recoverable as `price - SUM(options[].price_delta)`, and only as long as nobody
 agreed a different figure: a back-office line's `price` is what the operator agreed, deltas
 included, and may not decompose into the catalog price at all.

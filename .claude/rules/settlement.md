@@ -7,13 +7,14 @@ paths:
   - "src/features/shipping/**"
   - "src/features/cart/cart.service.ts"
   - "src/features/client-ledger/**"
+  - "src/features/subscription/**"
 ---
 
 # Order Settlement Protocol
 
 **Order, invoice, payment and ledger run one way, through hooks each writer declares for its own
 rows** - `order.hooks.ts`, `cash-flow.hooks.ts`, `shipping.hooks.ts`, `invoice.hooks.ts` (built on
-`helpers/hook.helper.ts`; the chain's design notes are in `invoice.hooks.ts`). Three features
+`helpers/hook.helper.ts`; the chain's design notes are in `invoice.hooks.ts`). Four features
 register:
 
 - **`invoice` - billing.** `invoice.bootstrap.ts` owns order confirmed, cash flow completed and
@@ -31,12 +32,17 @@ register:
   announced right after order confirmed (after billing, in its own slot - one handler per slot):
   the order's `delivery` movements still `pending` move to `preparing` through
   `ShippingService.updateStatus`, so each is announced as shipping changed like an operator's move.
+- **`subscription` - recurring billing, optional.** `subscription.bootstrap.ts` answers
+  `notifyOrderSubscriptionsReleased` (`order.hooks.ts`), announced after order confirmed and before
+  fulfillment: `SubscriptionService.startForOrder` starts one subscription per order line whose
+  variant has an active `subscription_plan`. It also registers the `subscription` billable source
+  provider. Details in "Subscriptions" below.
 
 ## Documents
 
 - Invoice scopes (`invoice.scope`, `InvoiceScopeEnum`): `order` (goods, `product` lines), `shipping` (one movement's fee, `shipping`
-  line - the fee lives on `shipping.price`, never in the order total), `subscription` (adjustment
-  lines, by hand for now), `custom` (built by hand for a client, no order: `adjustment` lines
+  line - the fee lives on `shipping.price`, never in the order total), `subscription` (one period,
+  as the one `adjustment` line its provider states - raised by the renewal cron or by hand), `custom` (built by hand for a client, no order: `adjustment` lines
   written through `PUT /invoices/:id` - `POST /invoices/custom` raises it empty, and a bare
   revenue movement through `raiseForCashFlow` raises one with a single line). Every invoice,
   reversals included, numbers from the `invoice` series (`INVOICE_DOCUMENT_TYPE`).
@@ -124,6 +130,48 @@ register:
   never moves the order back; the next capture or issue spreads what is still unallocated, FIFO.
 - Every step runs **after** the previous write commits and logs rather than throws. Cash on
   delivery stays `pending` until the operator confirms it.
+
+## Subscriptions
+
+`src/features/subscription/` - a `subscription_plan` per variant (interval, grace, retries; no
+price; `status` `draft` -> `active` <-> `inactive`, a new plan starting as a draft), a
+`subscription` per order line, and `subscription_evidence`, one row per collection
+attempt.
+
+- **Plans are for `digital` / `service` products only.** A renewal raises a `subscription` invoice
+  and nothing else - no delivery, no reservation, no shipping fee. `SubscriptionPlanService` refuses
+  a `physical` product on create, restore and activation, and `findByVariantIds` leaves one out, so
+  a product switched to `physical` later starts no new subscription.
+- **Started** when an order is confirmed (the slot above), or by hand (`POST /subscriptions`,
+  order `confirmed` / `completed`, the variant's plan `active` or `inactive` - never a `draft`). Either way the order is
+  locked and one live subscription per order line is enforced. The terms are **copied** at start:
+  `price` is `order_line.price` before discount (a first-period promotion is not renewed), plus
+  currency, VAT rate, quantity and interval. A plan edit changes no running subscription. Numbered
+  from the `S` series.
+- **No hook marks a renewal paid.** `notifyOrderStateChanged` has one handler, owned by
+  `order-settlement`, so `renew-subscription.cron.ts` (hourly, `SubscriptionRenewalService.run`)
+  polls instead. It works in three passes, each per row under a row lock:
+  1. **Ends** a subscription with `auto_renew` off once its period is over (`canceled`).
+  2. **Extends** a subscription whose open renewal invoice is issued and paid.
+  3. **Collects** the rest that are due: raises the `subscription` document
+     (`invoiceService.create` → `issue` → `invoiceSettlementService.afterIssued`, which spreads
+     the client's free money over it FIFO), or re-checks the open one.
+- **Renewal state lives on the row.** `renewal_invoice_id` holds the open document, and
+  `retry_attempts` counts the failed attempts. Each attempt writes evidence. A settlement failure
+  after issue only logs: the money is spread on the next capture.
+  - Paid → the period moves forward and both reset.
+  - Unpaid → the next attempt is `retry_interval` days later while retries remain, then the end of
+    `grace_period`.
+  - **Expires only once both have run out.**
+  - A raise that fails without a document still counts as an attempt, so a subscription that can
+    never be billed ends rather than loops.
+  - A canceled renewal document is released and raised again.
+- A renewal invoice is a normal document: the order is its source for client and currency. Its
+  exchange rate is **the one in force the day it is raised** (`orderService.resolveExchangeRate`
+  in `InvoiceService.create`), not the order's - every other scope keeps the order's rate. A
+  currency with no published rate refuses the raise, which counts as a failed attempt.
+- Pausing clears `next_billing_at`. A cancel takes effect at the end of the period unless asked
+  otherwise or a renewal is open.
 
 ## Client ledger (`client_ledger`)
 

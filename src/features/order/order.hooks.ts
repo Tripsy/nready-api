@@ -45,6 +45,16 @@ const orderFulfillmentReleased = createNotification<OrderConfirmedPayload>(
 );
 
 /*
+ * The same moment again, for the recurring services an order bought: each line whose variant is
+ * sold under a subscription plan starts its subscription here. A slot of its own for the reason
+ * fulfillment has one - a third owner - and announced between billing and fulfillment, neither of
+ * which it depends on.
+ */
+const orderSubscriptionsReleased = createNotification<OrderConfirmedPayload>(
+	'Failed to start the subscriptions of a confirmed order',
+);
+
+/*
  * Unlike the notifications this one propagates a failure: it gates a write the caller has not
  * made yet, and answering `false` on an error would let lines be rewritten under an issued invoice.
  */
@@ -64,6 +74,16 @@ export const registerOrderFulfillmentHandler =
  * pending deliveries to `preparing`; without it nothing moves.
  */
 export const notifyOrderFulfillmentReleased = orderFulfillmentReleased.notify;
+
+export const registerOrderSubscriptionsHandler =
+	orderSubscriptionsReleased.register;
+
+/**
+ * An accepted order's recurring services may now start. Answered by `subscription`; without it
+ * an order is confirmed the same and nothing recurs.
+ */
+export const notifyOrderSubscriptionsReleased =
+	orderSubscriptionsReleased.notify;
 
 export const registerOrderInvoicedResolver = orderInvoiced.register;
 

@@ -1,4 +1,5 @@
 import { expect, jest } from '@jest/globals';
+import { QueryFailedError } from 'typeorm';
 import type BrandEntity from '@/features/brand/brand.entity';
 import {
 	type BrandStatus,
@@ -175,4 +176,97 @@ describe('BrandService', () => {
 	testServiceDelete<BrandEntity, BrandQuery>(mockBrand.query, serviceBrand);
 
 	testServiceRestore<BrandEntity, BrandQuery>(mockBrand.query, serviceBrand);
+
+	describe('replace', () => {
+		it('refuses to replace a brand with itself', async () => {
+			const findById = jest.spyOn(serviceBrand, 'findById');
+
+			await expect(
+				serviceBrand.replace(mockId(1), mockId(1)),
+			).rejects.toThrow('brand.error.replace_same');
+
+			expect(findById).not.toHaveBeenCalled();
+		});
+
+		// The product pages carry the brand's name and are keyed apart from the product rows
+		// `replaceEntity` re-points, so only the notification reaches them
+		it('announces the replacement, which now owns the moved products', async () => {
+			jest.spyOn(serviceBrand, 'findById')
+				.mockResolvedValueOnce({
+					...getBrandEntityMock(),
+					id: mockId(2),
+				})
+				.mockResolvedValueOnce({
+					...getBrandEntityMock(),
+					id: mockId(3),
+				});
+
+			const softRemove = jest.fn(async (_entry: unknown) => undefined);
+
+			setupTransactionMock({
+				find: jest.fn(async () => []),
+				save: jest.fn(),
+				softRemove,
+			});
+
+			const onChanged = jest.fn(
+				async (_payload: BrandChangedPayload) => {},
+			);
+			registerBrandChangedHandler(onChanged);
+
+			await serviceBrand
+				.replace(mockId(2), mockId(3))
+				.finally(() => registerBrandChangedHandler(null));
+
+			expect(softRemove).toHaveBeenCalledWith(
+				expect.objectContaining({ id: mockId(2) }),
+			);
+			expect(onChanged).toHaveBeenCalledWith({ ids: [mockId(3)] });
+		});
+
+		// A unique index that covers deleted rows refuses to move a product already merged into
+		// one the replacement holds, so it stays behind and the merge goes through
+		it('leaves a clashing soft-deleted row on the replaced brand', async () => {
+			jest.spyOn(serviceBrand, 'findById')
+				.mockResolvedValueOnce({
+					...getBrandEntityMock(),
+					id: mockId(2),
+				})
+				.mockResolvedValueOnce({
+					...getBrandEntityMock(),
+					id: mockId(3),
+				});
+
+			const softRemove = jest.fn(async (_entry: unknown) => undefined);
+
+			setupTransactionMock({
+				find: jest.fn(async () => [
+					{
+						id: mockId(10),
+						brand_id: mockId(2),
+						deleted_at: new Date(),
+					},
+				]),
+				// The live batch is an array; only the single deleted row clashes
+				save: jest.fn(async (input: unknown) => {
+					if (!Array.isArray(input)) {
+						throw new QueryFailedError('update', [], {
+							code: '23505',
+						} as unknown as Error);
+					}
+
+					return input;
+				}),
+				softRemove,
+			});
+
+			await expect(
+				serviceBrand.replace(mockId(2), mockId(3)),
+			).resolves.toBeUndefined();
+
+			expect(softRemove).toHaveBeenCalledWith(
+				expect.objectContaining({ id: mockId(2) }),
+			);
+		});
+	});
 });

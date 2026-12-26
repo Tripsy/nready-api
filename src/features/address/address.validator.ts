@@ -21,10 +21,13 @@ const validatorMessages = [
 ] as const;
 
 export class AddressValidator extends BaseValidator<typeof validatorMessages> {
+	/**
+	 * Every address names its city - a venue is found by it and a delivery needs it. An update
+	 * leaves it optional: an empty value is "not sent", never a clear, so `city_id` cannot be
+	 * emptied after the fact.
+	 */
 	readonly create = z.object({
-		city_id: this.validateId(this.getMessage('invalid_city_id'), {
-			required: false,
-		}),
+		city_id: this.validateId(this.getMessage('invalid_city_id')),
 		details: this.validateString(this.getMessage('invalid_details')),
 		postal_code: this.validatePostalCode(
 			this.getMessage('invalid_postal_code'),

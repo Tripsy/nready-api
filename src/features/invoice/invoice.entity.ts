@@ -110,8 +110,9 @@ export const resolvePaymentStatus = (
  * - `shipping` - what a movement of goods cost, as `shipping` lines. The fee lives on the
  *   `shipping` row, not in the order total (`OrderService.computeTotals` leaves it out), and an
  *   order that travels as two parcels is billed for two.
- * - `subscription` - a period of a subscription, as `adjustment` lines. Raised by hand for now; a
- *   billing cycle is a later feature.
+ * - `subscription` - one period of a subscription, as the `adjustment` line its provider states
+ *   (`subscription.bootstrap.ts`). Raised and issued by the renewal cron as a period comes due,
+ *   or by hand.
  * - `custom` - a document built by hand for a client, with no order behind it: a one-off service,
  *   a charge agreed off-system, money banked with nothing in the catalogue to itemize. Its lines
  *   are `adjustment` lines, and its buyer is frozen from the client when it is raised.

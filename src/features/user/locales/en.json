@@ -1,5 +1,6 @@
 {
 	"validation": {
+		"invalid_password_expire_at": "Password expiry must be a date and time",
 		"invalid_name": "Name is invalid",
 		"name_min": "Name must be at least {{min}} characters long",
 		"invalid_email": "Email is invalid",

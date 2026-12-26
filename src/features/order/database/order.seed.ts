@@ -31,7 +31,9 @@ import OrderEntity, {
 import OrderLineEntity from '@/features/order/order-line.entity';
 import type PlaceEntity from '@/features/place/place.entity';
 import { type PlaceType, PlaceTypeEnum } from '@/features/place/place.entity';
-import ProductEntity from '@/features/product/product.entity';
+import ProductEntity, {
+	ProductTypeEnum,
+} from '@/features/product/product.entity';
 import ProductPriceEntity from '@/features/product/product-price.entity';
 import ProductVariantEntity from '@/features/product/product-variant.entity';
 import { vatRateService } from '@/features/vat-rate/vat-rate.service';
@@ -45,6 +47,14 @@ const MAX_LINES_PER_ORDER = 4;
 
 /** The share of a live order's lines drawn from the goods its site stocks (see the line loop). */
 const STOCKED_SHARE = 0.7;
+
+/**
+ * Every how many accepted (confirmed or completed) orders one also buys a product that does not
+ * ship - a digital product or a service - so `subscription-plan.seed.ts` finds them sold. The
+ * catalog holds a handful of those against dozens of goods, and an even draw would almost never
+ * land on one.
+ */
+const NON_PHYSICAL_EVERY = 2;
 
 /** How far back the order book stretches, so the date filters have something to narrow. */
 const CREATED_WITHIN_DAYS = 180;
@@ -85,6 +95,7 @@ type SellableVariant = {
 	product_id: EntityId;
 	price: number;
 	vat_rate: number;
+	is_physical: boolean;
 };
 
 /**
@@ -215,6 +226,7 @@ export const orderSeed: SeedDefinition = {
 				'variant.product_id AS product_id',
 				'price.sale_price AS sale_price',
 				'product.vat_category AS vat_category',
+				'product.type AS type',
 			])
 			.orderBy('variant.id', 'ASC')
 			.getRawMany<{
@@ -222,6 +234,7 @@ export const orderSeed: SeedDefinition = {
 				product_id: EntityId;
 				sale_price: string;
 				vat_category: ProductEntity['vat_category'];
+				type: ProductEntity['type'];
 			}>();
 
 		const vatRate = await vatRateService.resolverFor();
@@ -231,7 +244,10 @@ export const orderSeed: SeedDefinition = {
 			product_id: row.product_id,
 			price: Number(row.sale_price),
 			vat_rate: vatRate(row.vat_category),
+			is_physical: row.type === ProductTypeEnum.PHYSICAL,
 		}));
+
+		const nonPhysical = sellable.filter((variant) => !variant.is_physical);
 
 		/*
 		 * What each warehouse can still promise. A live order takes its stock-tracked goods from
@@ -259,6 +275,7 @@ export const orderSeed: SeedDefinition = {
 		const missing = Math.max(0, TARGET - tableTotal);
 
 		let inserted = 0;
+		let accepted = 0;
 
 		for (let index = 0; index < missing; index++) {
 			const status = randomPick(random, STATUSES);
@@ -381,6 +398,45 @@ export const orderSeed: SeedDefinition = {
 					options: undefined,
 					notes: null,
 				});
+			}
+
+			/*
+			 * Taken in turn rather than drawn, so the random sequence - and with it every other
+			 * line and order - stays what it was. Never held at a site: nothing ships.
+			 */
+			if (
+				status === OrderStatusEnum.CONFIRMED ||
+				status === OrderStatusEnum.COMPLETED
+			) {
+				const extra =
+					accepted % NON_PHYSICAL_EVERY === 0
+						? nonPhysical[
+								(accepted / NON_PHYSICAL_EVERY) %
+									Math.max(nonPhysical.length, 1)
+							]
+						: undefined;
+
+				accepted++;
+
+				if (extra && !usedVariants.has(extra.variant_id)) {
+					usedVariants.add(extra.variant_id);
+
+					lines.push({
+						order_id: order.id,
+						parent_id: null,
+						variant_id: extra.variant_id,
+						product_id: extra.product_id,
+						quantity: 1,
+						vat_rate: extra.vat_rate,
+						price: roundMoney(extra.price),
+						currency: currency,
+						exchange_rate: 1,
+						discount: undefined,
+						discount_reduction: 0,
+						options: undefined,
+						notes: null,
+					});
+				}
 			}
 
 			await lineRepository.save(lines);

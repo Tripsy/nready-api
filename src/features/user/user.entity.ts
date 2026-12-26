@@ -59,6 +59,21 @@ export default class UserEntity extends EntityAbstract {
 	@Column({ type: 'timestamp', nullable: false })
 	password_updated_at!: Date;
 
+	/*
+	 * The date by which the account must set or change its password; null when nothing is
+	 * required of it. A password past this date no longer signs in (`login` answers
+	 * `password_expired`, and "Forgot password" is the way back), while open sessions keep
+	 * working, and the UI shows a notice above its header from 3 days before. Set by an
+	 * administrator on the user create / update form - with a temporary password, say - and
+	 * cleared by every password write (`AccountService.updatePassword`, and
+	 * `UserService.updateData` unless the same update sets a new date).
+	 *
+	 * On a passwordless account it is the deadline to set a first one. A social sign-in account
+	 * has no password either, but is never given a deadline, so it is never nagged.
+	 */
+	@Column({ type: 'timestamp', nullable: true })
+	password_expire_at!: Date | null;
+
 	@Column('varchar', { length: 3, nullable: false })
 	language!: string;
 

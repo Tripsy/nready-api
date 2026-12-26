@@ -1,3 +1,4 @@
+import type { InvoiceLineOption } from '@/features/invoice/invoice-line.entity';
 import { createKeyedProvider, createNotification } from '@/helpers/hook.helper';
 import type { EntityId } from '@/shared/types/entity-id.type';
 
@@ -78,6 +79,7 @@ export type BillableLine = {
 	unit_price: number;
 	vat_rate: number;
 	discount_reduction: number; // Money already taken off the line, kept out of its net
+	options?: readonly InvoiceLineOption[] | null; // Already inside `unit_price`
 };
 
 /** A row an order carries that bills on a document of its own. */

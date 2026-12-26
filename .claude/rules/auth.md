@@ -47,6 +47,15 @@ Auth tokens are a **hybrid**: a signed JWT carries the identity, but a DB row is
 - Never put the password hash into the cached user context - `meDetails` sends `res.locals.auth` verbatim, and Redis is not where hashes belong.
 - `jsonwebtoken` is used in exactly two places: `account-token.service.ts` (session tokens) and `account.service.ts` (email confirmation tokens, a separate short-lived JWT unrelated to sessions). Don't introduce a third JWT flow without a reason - prefer the existing `account-token` mechanism for anything session-like.
 
+### 2.2. Sign-in on email confirmation
+
+`emailConfirm` opens a session (`data.token`) for a **registration** link opened signed out, when
+the link is under `user.emailConfirmationLoginWindow` old (by its `iat`) and the account has a free
+session slot; otherwise it only confirms. It hangs on `userService.activatePending` - a conditional
+`pending -> active` write - so a link wins activation, and its one session, once. An email-update
+link never signs in: it proves the new address, not the account. The UI's confirm page calls it
+on a button click, never on render, so a mail scanner opening the link cannot spend it.
+
 ## 3. `res.locals.auth`
 
 Always present, shaped as `AuthContext` in `src/shared/types/express.d.ts` - read the fields there. `id` is `null` for an unauthenticated "visitor" (`policy.requireId(auth)` returns the id or answers 401), and `role` widens the `UserRole` union with `'visitor'`.
@@ -74,6 +83,20 @@ Only add methods to a feature's own `<feature>.policy.ts` for checks that don't 
 - Never return or log a raw password. The response envelope already redacts `password`/`password_confirm`/`password_new`/`password_current` from the echoed request body (`api.md` §2) - don't add a second redaction layer, but also don't bypass it by putting password data somewhere else in the response (e.g. `meta`).
 - `accountService.updatePassword(...)` is expected to also invalidate existing sessions where relevant (see `passwordRecoverChange`/`passwordUpdate` in `account.controller.ts`, which issue a fresh token after a password change) - a new password-changing flow should follow the same pattern rather than leaving old tokens valid.
 
+### 5.1. Password deadline (`user.password_expire_at`)
+
+The date by which the account must set or change its password; null when nothing is asked of it.
+
+- **Set** by an administrator on `POST /users` / `PUT /users/:id` - a temporary password handed out
+  with its expiry, a forced reset (a past date). `null` clears it on update.
+- **Enforced** at `login` only, after the password check: past the date a correct password answers 409
+  `password_expired`, and recovery is the way back. Open sessions keep working.
+- **Cleared** by every password write - `AccountService.updatePassword` (change, recovery) and
+  `UserService.updateData` (admin), unless that update also sends a date: a temporary password
+  handed out with its expiry. A new password-writing path must clear it too.
+- **Shown** by nready-ui above its header from 3 days before the date (`PasswordNotice`), read from
+  `res.locals.auth.password_expire_at`.
+
 ## 6. Rate Limiting
 
 `src/config/rate-limit.config.ts` defines three limiter types: `api` (the default) plus the stricter `authLogin` and `authDefault` - read the current numbers there.
@@ -81,6 +104,8 @@ Only add methods to a feature's own `<feature>.policy.ts` for checks that don't 
 - **Counters live in Redis** (`RedisRateLimitStore`, `src/config/rate-limit.store.ts`, keys `rate_limit:<type>:<key>`), so every API replica shares one budget. One store instance per limiter - `express-rate-limit` refuses a shared one. The script is sent with plain `EVAL` per hit on purpose: a startup `SCRIPT LOAD` (as `rate-limit-redis` does) stays rejected if Redis is down at boot and switches limiting off until a restart.
 - **`passOnStoreError: true`** - a Redis outage lets requests through instead of answering 500.
 - **Each limiter has a `scope`.** `api` is `user`: a signed-in caller is counted by account, a visitor by IP (`ipKeyGenerator`, required by `express-rate-limit` v8 for IPv6). The credential limiters are `ip`. `authMiddleware` runs before every route, so `res.locals.auth` is settled when the key is built.
+- **`authLogin` counts failed attempts only** (`skipSuccessfulRequests`): a hit is counted on arrival and given back once the response is below 400.
+- **`req.ip` is the visitor only if the caller forwards it.** A frontend that calls the API server-side must send `X-Forwarded-For` (its `apiHeaders()` does); without it every web user shares the frontend container's address and one budget.
 - `describeRateLimit()` derives the docs text from `configs` - change a limit there, not in the docs.
 
 ### 6.1. Auth routes
@@ -136,8 +161,8 @@ against nothing. Every flow that assumes a password must handle its absence:
 
 - `login` → 400 `oauth_only_account` before `checkPassword` (otherwise the user is sent to reset a
   password that does not exist).
-- `passwordUpdate` → 400 `oauth_only_account`; setting a first password goes through password recovery,
-  which proves ownership by email instead.
+- `passwordUpdate` → sets a first password without `password_current`; the valid auth token is the bar,
+  as on `meDelete`. An account with a password must still send its current one.
 - `meDelete` → skips the password confirmation; the valid auth token is the same bar as every other `/me`.
 - `unlink` → 409 `oauth_unlink_last_credential` when the account has no password and this is its last
   identity, i.e. removing the only way in.
