@@ -14,8 +14,9 @@ const cronWarningCount = async () => {
 		.select(
 			[
 				'cron_history.label AS label',
-				'COUNT(cron_history.id) AS countOccurrences',
-				'AVG(cron_history.run_time) AS avgRunTime',
+				// Quoted: Postgres folds a bare alias to lowercase, and the raw rows are read by it
+				'COUNT(cron_history.id) AS "countOccurrences"',
+				'AVG(cron_history.run_time) AS "avgRunTime"',
 			],
 			false,
 		)
