@@ -53,6 +53,27 @@ export function createPastDate(seconds: number): Date {
 }
 
 /**
+ * Moves a date forward by a calendar interval - `count` days, weeks, months or years.
+ *
+ * Months and years follow the calendar rather than a fixed number of seconds, and clamp to the
+ * last day when the target month is shorter: 31 January plus one month is 28 (or 29) February.
+ * Chaining the result does not spring back - 28 February plus one month is 28 March - so a caller
+ * stepping a period forward repeatedly from month ends drifts to the shortest month's day.
+ *
+ * @param {Date} date - The date to start from
+ * @param {'day' | 'week' | 'month' | 'year'} unit - The calendar unit
+ * @param {number} count - How many units to add; a positive integer
+ * @returns {Date} - A new date, `date` itself left unchanged
+ */
+export function addCalendarInterval(
+	date: Date,
+	unit: 'day' | 'week' | 'month' | 'year',
+	count: number,
+): Date {
+	return dayjs(date).add(count, unit).toDate();
+}
+
+/**
  * The ISO 8601 weekday of a date - Monday is 1 through Sunday is 7.
  *
  * Every weekday stored or evaluated in this codebase is written in this numbering:

@@ -10,6 +10,7 @@ import InvoiceLineEntity, {
 	InvoiceLineKindEnum,
 } from '@/features/invoice/invoice-line.entity';
 import { getInvoiceLineRepository } from '@/features/invoice/invoice-line.repository';
+import { withoutOptionAmounts } from '@/features/invoice/invoice-line-option.helper';
 import { cleanEntityCache } from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';
@@ -121,8 +122,15 @@ export class InvoiceLineService {
 			line.id,
 		);
 
+		const isRepriced =
+			data.unit_price !== undefined &&
+			data.unit_price !== Number(line.unit_price);
+
 		Object.assign(line, {
 			label: data.label ?? line.label,
+			options: isRepriced
+				? withoutOptionAmounts(line.options)
+				: line.options,
 			quantity: data.quantity ?? Number(line.quantity),
 			unit_price: data.unit_price ?? Number(line.unit_price),
 			vat_rate: data.vat_rate ?? Number(line.vat_rate),

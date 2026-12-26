@@ -76,6 +76,26 @@ class AccountController extends BaseController {
 	});
 
 	/**
+	 * The user's open sessions when they already fill `user.maxActiveSessions`, else `null` -
+	 * a new session may be opened.
+	 */
+	private async findSessionsAtLimit(
+		user_id: EntityId,
+	): Promise<AuthValidToken[] | null> {
+		const authValidTokens: AuthValidToken[] =
+			await this.accountTokenService.getAuthValidTokens(user_id);
+
+		const maxActiveSessions = Math.max(
+			Configuration.get('user.maxActiveSessions'),
+			1,
+		); // Forced `1` as value - in case config value was set as 0 due to an error
+
+		return authValidTokens.length >= maxActiveSessions
+			? authValidTokens
+			: null;
+	}
+
+	/**
 	 * Issues an auth token for an already-authenticated user, or refuses when the session
 	 * cap is reached and hands back the list of tokens the client can revoke.
 	 *
@@ -88,15 +108,9 @@ class AccountController extends BaseController {
 		res: Response,
 		successMessage: string,
 	): Promise<void> {
-		const authValidTokens: AuthValidToken[] =
-			await this.accountTokenService.getAuthValidTokens(user.id);
+		const authValidTokens = await this.findSessionsAtLimit(user.id);
 
-		const maxActiveSessions = Math.max(
-			Configuration.get('user.maxActiveSessions'),
-			1,
-		); // Forced `1` as value - in case config value was set as 0 due to an error
-
-		if (authValidTokens.length >= maxActiveSessions) {
+		if (authValidTokens) {
 			res.status(403); // Forbidden - client's identity is known to the server
 			res.locals.output.message(
 				lang('account.error.max_active_sessions'),
@@ -126,6 +140,7 @@ class AccountController extends BaseController {
 			'name',
 			'email',
 			'password',
+			'password_expire_at',
 			'status',
 			'deleted_at',
 		]);
@@ -163,6 +178,15 @@ class AccountController extends BaseController {
 
 		if (!isValidPassword) {
 			throw new UnauthorizedError(lang('account.error.not_authorized'));
+		}
+
+		// Checked after the password, so only its holder learns it has expired. Open sessions
+		// keep working - this refuses new ones until recovery sets a password, which clears it.
+		if (
+			user.password_expire_at &&
+			user.password_expire_at <= createCurrentDate()
+		) {
+			throw new CustomError(409, lang('account.error.password_expired'));
 		}
 
 		await this.issueAuthToken(
@@ -474,19 +498,17 @@ class AccountController extends BaseController {
 
 			const user = await this.userService.findByIdWithPassword(user_id);
 
-			// A social sign-in account has no current password to prove. Setting the first
-			// one goes through password recovery, which proves ownership by email instead.
-			if (!user.password) {
-				throw new BadRequestError(
-					lang('account.error.oauth_only_account'),
-				);
-			}
-
+			/*
+			 * An account without a password (social sign-in) has no current one to prove,
+			 * and sets its first one here. The valid auth token is the bar, as on `meDelete`.
+			 */
 			const isValidPassword: boolean =
-				await this.accountService.checkPassword(
-					data.password_current,
-					user.password,
-				);
+				!user.password ||
+				(!!data.password_current &&
+					(await this.accountService.checkPassword(
+						data.password_current,
+						user.password,
+					)));
 
 			if (!isValidPassword) {
 				res.locals.output.errors([
@@ -519,9 +541,26 @@ class AccountController extends BaseController {
 	);
 
 	/**
-	 * This endpoint is used to confirm user email after account registration or email update
-	 * It is allowed to be used authenticated or not
-	 * ...and "Yes" - based on implementation (maybe auto-login after registration) - confirmation can take place even if logged in
+	 * Whether a confirmation link issued at `iat` (seconds) is recent enough to sign the user in
+	 * - `user.emailConfirmationLoginWindow`. The link itself stays valid for confirming far
+	 * longer; this keeps one sitting in a mailbox for weeks from also being a login.
+	 */
+	private isWithinLoginWindow(iat: number | undefined): boolean {
+		if (!iat) {
+			return false;
+		}
+
+		const ageSeconds = Math.floor(Date.now() / 1000) - iat;
+
+		return (
+			ageSeconds <= Configuration.get('user.emailConfirmationLoginWindow')
+		);
+	}
+
+	/**
+	 * This endpoint is used to confirm user email after account registration or email update.
+	 * It is allowed to be used authenticated or not - a signed-in user may click either link.
+	 * A registration confirmation from a visitor also signs them in (`data.token`), see below.
 	 */
 	public emailConfirm = asyncHandler(async (req: Request, res: Response) => {
 		const data = this.validate(
@@ -570,17 +609,31 @@ class AccountController extends BaseController {
 					throw new NotAllowedError();
 			}
 
-			// Update user status
-			user.status = UserStatusEnum.ACTIVE;
-			user.email_verified_at = createCurrentDate();
-
-			await this.userService.update({
-				id: user.id,
-				status: user.status,
-				email_verified_at: user.email_verified_at,
-			});
+			// A confirmation racing this one may have activated the account since the read
+			if (!(await this.userService.activatePending(user.id))) {
+				throw new BadRequestError(lang('account.error.already_active'));
+			}
 
 			res.locals.output.message(lang('account.success.email_confirmed'));
+
+			// Clicking the link proves control of the mailbox - the same proof password
+			// recovery signs in on - so a fresh link also opens a session. Only on the
+			// pending -> active switch above, which a link wins once; never for an email
+			// update, whose link proves the new address, not the account.
+			if (
+				!this.policy.isAuthenticated(res.locals.auth) &&
+				this.isWithinLoginWindow(confirmationTokenPayload.iat) &&
+				!(await this.findSessionsAtLimit(user.id))
+			) {
+				const token = await this.accountTokenService.setupAuthToken(
+					user,
+					req,
+				);
+
+				res.locals.output.data({
+					token: token,
+				});
+			}
 		}
 
 		res.json(res.locals.output);

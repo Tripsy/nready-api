@@ -25,6 +25,8 @@ import { productSeed } from '@/features/product/database/product.seed';
 import { ratingSeed } from '@/features/rating/database/rating.seed';
 import { reviewSeed } from '@/features/review/database/review.seed';
 import { shippingSeed } from '@/features/shipping/database/shipping.seed';
+import { subscriptionSeed } from '@/features/subscription/database/subscription.seed';
+import { subscriptionPlanSeed } from '@/features/subscription/database/subscription-plan.seed';
 import { termSeed } from '@/features/term/database/term.seed';
 import { userSeed } from '@/features/user/database/user.seed';
 import { vendorSeed } from '@/features/vendor/database/vendor.seed';
@@ -109,6 +111,11 @@ const seeds: readonly SeedDefinition[] = [
 	// movements through `ShippingService`, and allocates from the `RMA` series - so it follows
 	// `shippingSeed` and `documentSeriesSeed`
 	orderReturnSeed,
+	// Reads the variants sold on confirmed and completed orders - so it follows `orderSeed`
+	subscriptionPlanSeed,
+	// Reads the plans and the order lines that bought their variants, with each order's client;
+	// allocates its numbers from the `S` series - so it follows `subscriptionPlanSeed`
+	subscriptionSeed,
 	// Writes off and counts the receipts' lots through `StockAdjustmentService`, touching only sites
 	// with slack over every reservation - so it runs last, after every seed that promises or ships
 	// stock

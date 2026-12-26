@@ -23,6 +23,16 @@ export const InvoiceLineKindEnum = {
 export type InvoiceLineKind =
 	(typeof InvoiceLineKindEnum)[keyof typeof InvoiceLineKindEnum];
 
+/**
+ * An option the line was sold with, as the document states it: "Extra mozzarella: 6.00". Part of
+ * `unit_price`, never on top of it - nothing sums these.
+ */
+export type InvoiceLineOption = {
+	label: string;
+	/** Its share of `unit_price`, net and per unit. Null when the price cannot be broken down. */
+	price_delta: number | null;
+};
+
 const ENTITY_TABLE_NAME = 'invoice_line';
 
 @Entity({
@@ -129,10 +139,15 @@ export default class InvoiceLineEntity extends EntityAbstract {
 
 	@Column('varchar', {
 		nullable: false,
-		comment:
-			'What is billed, as it read on the day - name plus any options',
+		comment: 'What is billed, as it read on the day',
 	})
 	label!: string;
+
+	@Column('jsonb', {
+		nullable: true,
+		comment: 'Options sold with the line, already inside unit_price',
+	})
+	options?: InvoiceLineOption[] | null;
 
 	/*
 	 * `numeric` for the same reason `order_line.quantity` is one: `product.unit` allows `kg`,

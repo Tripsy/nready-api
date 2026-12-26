@@ -10,9 +10,13 @@ import {
 	type PlaceValidator,
 	paramsUpdateList,
 } from '@/features/place/place.validator';
+import PlaceContentEntity from '@/features/place/place-content.entity';
 import PlaceContentRepository from '@/features/place/place-content.repository';
 import { pickValuesFromObject } from '@/helpers/objects.helper';
-import { cleanEntityCache } from '@/shared/abstracts/service.abstract';
+import {
+	cleanEntityCache,
+	replaceEntity,
+} from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';
 
@@ -176,6 +180,36 @@ export class PlaceService {
 
 	public async restore(id: EntityId) {
 		await this.repository.createQuery().filterById(id).restore();
+	}
+
+	/**
+	 * Merges a duplicate into `replacementId` - see `replaceEntity`. Every address in it and
+	 * every place under it is re-pointed and `id` is soft-deleted; its translated contents stay
+	 * with it, the replacement keeping its own names.
+	 *
+	 * Both must be the same type: a city's addresses re-pointed at a region would name no city,
+	 * and the children of a region re-parented under a city would break the hierarchy.
+	 */
+	public async replace(id: EntityId, replacementId: EntityId): Promise<void> {
+		if (id === replacementId) {
+			throw new BadRequestError(lang('place.error.replace_same'));
+		}
+
+		const entry = await this.findById(id, false);
+
+		// A deleted replacement would leave the rows pointing at a place the pickers no
+		// longer offer - the very state this exists to clean up
+		const replacement = await this.findById(replacementId, false);
+
+		if (replacement.place_type !== entry.place_type) {
+			throw new BadRequestError(
+				lang('place.error.replace_type_mismatch'),
+			);
+		}
+
+		await replaceEntity(PlaceEntity, entry, replacementId, [
+			PlaceContentEntity,
+		]);
 	}
 
 	public findById(id: EntityId, withDeleted: boolean): Promise<PlaceEntity> {

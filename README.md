@@ -181,7 +181,7 @@ Meanwhile, we're open to suggestions / feedback, and if you find this project us
 - [x] review
 - [x] shipping
 - [x] stats
-- [ ] subscription
+- [x] subscription
 - [x] term
 - [x] vat-rate
 - [x] vendor
@@ -204,6 +204,7 @@ Unchecked features hold their entities only - no routes, services or seeds yet.
 - **warehouse-movement** - optional; an append-only stock ledger. Reserves stock as an order is placed (409 when short, unless the variant allows backorders), draws a delivery from the oldest lots as it ships and puts it back if it returns undelivered, writes off a delivery lost in transit, and takes manual adjustments with a reason (`/stock-adjustments`), each reversible as a whole. A nightly reconcile mails any drift between lots, ledger and reservations; a morning digest lists variants under their low-stock threshold
 - **order-settlement** - optional; moves an order's status as its invoices and deliveries settle. Without it billing runs the same and orders change status by hand
 - **order-return** - optional; a buyer asks to send delivered goods back (within `ORDER_RETURN_WINDOW_DAYS`), an operator approves - which writes the `return` shipping movement - and once it arrives the goods re-enter stock by condition (resellable back into their lot, damaged written off) and a draft invoice reversal is raised for the operator to issue, which is what refunds the money
+- **subscription** - optional; recurring billing for variants with a plan (interval, grace period, retries) - digital products and services only, since a renewal bills the period and ships nothing. Confirming an order starts a subscription per planned line, at the line's price; an hourly cron raises and issues a `subscription` invoice as each period comes due, extends the period once it is paid, and retries an unpaid one before expiring it. Pause, resume and cancel (now or at period end) by hand, with the history of every collection attempt
 
 Each step announces itself through a hook the next one answers, so the dependencies run one way.
 

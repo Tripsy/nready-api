@@ -264,6 +264,26 @@ export const docs: Record<
 			},
 		},
 	}),
+	deletedVariants: helperApiInputDocumentation({
+		description: "List a product's deleted variants",
+		withBearerAuth: true,
+		success: {
+			status: 200,
+			description:
+				'The withdrawn variants, newest first, with their prices and axis values',
+		},
+		withAuthErrors: true,
+		withErrors: [404],
+		request: {
+			notes: 'Read-only. A variant is restored by saving the product with its SKU in variants - the sync clears deleted_at on a stored SKU it is handed',
+			params: {
+				id: {
+					type: 'string',
+					required: true,
+				},
+			},
+		},
+	}),
 	workflowUpdate: helperApiInputDocumentation({
 		description: 'Move a product to another workflow status',
 		withBearerAuth: true,

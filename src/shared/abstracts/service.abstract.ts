@@ -1,3 +1,11 @@
+import {
+	type EntityManager,
+	type EntityTarget,
+	type ObjectLiteral,
+	QueryFailedError,
+} from 'typeorm';
+import dataSource from '@/config/data-source.config';
+import { eventEmitter } from '@/config/event.config';
 import { lang } from '@/config/message.setup';
 import { BadRequestError, CustomError } from '@/exceptions';
 import { cacheProvider } from '@/providers/cache.provider';
@@ -108,4 +116,228 @@ export function assertValidStatusTransition<S extends string>(
 			}),
 		);
 	}
+}
+
+/** An entity class a row of which can be merged into another through `replaceEntity`. */
+type ReplaceableEntity = EntityWithCache & (new () => ObjectLiteral);
+
+/** Cache entries a re-point has left stale, dropped by `replaceEntity` once the merge commits. */
+export type ReplaceTouchedCache = {
+	entity: EntityWithCache;
+	ids: EntityId[];
+};
+
+/**
+ * Re-points the rows holding a reference `getReferences` cannot see, inside the merge's
+ * transaction, and returns the cache entries those rows leave stale.
+ */
+export type ReplaceReferenceHandler = (
+	manager: EntityManager,
+	id: EntityId,
+	replacementId: EntityId,
+) => Promise<ReplaceTouchedCache[]>;
+
+/** Handlers per replaced entity `NAME`, each keyed by the feature that registered it. */
+const replaceReferenceHandlers = new Map<
+	string,
+	Map<string, ReplaceReferenceHandler>
+>();
+
+/**
+ * Registers a reference with no `ManyToOne` behind it - a polymorphic `(type, entity_id)` pair -
+ * so `replaceEntity` moves those rows too. The owning feature registers from its
+ * `*.bootstrap.ts`, for the same reason `getReferences` reads metadata: this layer must not
+ * import the features that point at the replaced entity.
+ *
+ * Registering again under the same `source` replaces the handler, so a reload does not stack
+ * copies. Bootstrap is skipped in `test`, so a test relying on a handler registers it itself.
+ */
+export function registerReplaceReference(
+	entityName: string,
+	source: string,
+	handler: ReplaceReferenceHandler,
+): void {
+	const handlers =
+		replaceReferenceHandlers.get(entityName) ??
+		new Map<string, ReplaceReferenceHandler>();
+
+	handlers.set(source, handler);
+	replaceReferenceHandlers.set(entityName, handlers);
+}
+
+/**
+ * Every `ManyToOne` aimed at `entity`, read from the entity metadata rather than listed by the
+ * caller: the features holding those references depend on `entity`, not the other way round,
+ * so naming them would invert that - and a feature that adds a reference later is covered
+ * without touching the replace.
+ */
+function getReferences(
+	entity: ReplaceableEntity,
+	keep: readonly EntityTarget<ObjectLiteral>[],
+): { target: EntityTarget<ObjectLiteral>; column: string }[] {
+	return dataSource.entityMetadatas
+		.filter((metadata) => !keep.includes(metadata.target))
+		.flatMap((metadata) =>
+			metadata.manyToOneRelations
+				.filter(
+					(relation) =>
+						relation.inverseEntityMetadata.target === entity,
+				)
+				.flatMap((relation) =>
+					relation.joinColumns.map((joinColumn) => ({
+						target: metadata.target,
+						column: joinColumn.propertyName,
+					})),
+				),
+		);
+}
+
+/**
+ * Re-points one soft-deleted row inside its own savepoint. A unique index that is not partial on
+ * `deleted_at IS NULL` covers deleted rows too, and can clash here: the deleted row is typically
+ * a duplicate already merged into a live row the replacement holds. That row stays on the
+ * replaced entry instead - restoring it would collide with the live one anyway - so the merge
+ * itself goes through.
+ *
+ * @returns whether the row was moved
+ */
+async function repointDeleted(
+	manager: EntityManager,
+	reference: { target: EntityTarget<ObjectLiteral>; column: string },
+	row: ObjectLiteral,
+	replacementId: EntityId,
+): Promise<boolean> {
+	try {
+		// Nested in the outer transaction, so TypeORM issues a SAVEPOINT: a violation rolls
+		// back this row alone, not the merge
+		await manager.transaction((nested) =>
+			nested.getRepository(reference.target).save({
+				...row,
+				[reference.column]: replacementId,
+			}),
+		);
+
+		return true;
+	} catch (error) {
+		// `RepositoryAbstract.isUniqueViolation` imports this module, so the check is inline
+		if (
+			error instanceof QueryFailedError &&
+			(error.driverError as { code?: string } | undefined)?.code ===
+				'23505'
+		) {
+			return false;
+		}
+
+		throw error;
+	}
+}
+
+/**
+ * Merges a duplicate row into `replacementId`: every row pointing at `entry` (soft-deleted ones
+ * included, so a restored row does not come back holding a dead reference - except one a
+ * unique index refuses, see `repointDeleted`) is re-pointed, then
+ * `entry` is soft-deleted. One transaction, so a failure leaves both rows as they were. The
+ * caller has already checked that the two rows exist and may be merged.
+ *
+ * Rows are loaded and saved rather than changed with one `UPDATE ... WHERE`: a bulk update
+ * bypasses the subscribers, and each re-pointed row should leave its own history entry. The
+ * cost is a query per row, which suits a merge of duplicates typed by hand.
+ *
+ * `keep` lists tables whose rows belong to `entry` rather than merely pointing at it (a place's
+ * translated contents): they stay with the replaced row instead of moving, where they would
+ * duplicate what the replacement already holds.
+ *
+ * References with no `ManyToOne` behind them move through the handlers registered with
+ * `registerReplaceReference`, in the same transaction.
+ *
+ * Emits `entityReplaced` after commit, for state kept outside the entity cache - this layer
+ * cannot reach it without importing the features that own it.
+ */
+export async function replaceEntity(
+	entity: ReplaceableEntity,
+	entry: ObjectLiteral & { id: EntityId },
+	replacementId: EntityId,
+	keep: readonly EntityTarget<ObjectLiteral>[] = [],
+): Promise<void> {
+	const replaced = await dataSource.transaction(async (manager) => {
+		const touched = new Map<EntityTarget<ObjectLiteral>, EntityId[]>();
+
+		for (const reference of getReferences(entity, keep)) {
+			const repository = manager.getRepository(reference.target);
+
+			const rows = await repository.find({
+				where: { [reference.column]: entry.id },
+				withDeleted: true,
+			});
+
+			if (rows.length === 0) {
+				continue;
+			}
+
+			const live = rows.filter((row) => row.deleted_at == null);
+			const deleted = rows.filter((row) => row.deleted_at != null);
+
+			// A live row that clashes is a real conflict: it fails the whole merge
+			await repository.save(
+				live.map((row) => ({
+					...row,
+					[reference.column]: replacementId,
+				})),
+			);
+
+			const moved = [...live];
+
+			for (const row of deleted) {
+				if (
+					await repointDeleted(manager, reference, row, replacementId)
+				) {
+					moved.push(row);
+				}
+			}
+
+			touched.set(reference.target, [
+				...(touched.get(reference.target) ?? []),
+				...moved.map((row) => row.id as EntityId),
+			]);
+		}
+
+		const handled: ReplaceTouchedCache[] = [];
+
+		for (const handler of replaceReferenceHandlers
+			.get(entity.NAME)
+			?.values() ?? []) {
+			handled.push(...(await handler(manager, entry.id, replacementId)));
+		}
+
+		await manager.getRepository(entity).softRemove(entry);
+
+		return { touched, handled };
+	});
+
+	// After commit, see `cleanEntityCache`. A cached read of a re-pointed row embeds the
+	// reference, so those go along with the replaced row itself
+	await cleanEntityCache(entity, entry.id);
+
+	for (const [target, ids] of replaced.touched) {
+		// `EntityTarget` may be a string or a schema, so the statics are read defensively -
+		// the same call as `RepositoryAbstract.cleanCache`
+		const statics = target as Partial<EntityWithCache>;
+
+		if (statics.NAME && statics.HAS_CACHE) {
+			await cleanEntityCacheMany(
+				{ NAME: statics.NAME, HAS_CACHE: true },
+				[...new Set(ids)],
+			);
+		}
+	}
+
+	for (const { entity: owner, ids } of replaced.handled) {
+		await cleanEntityCacheMany(owner, [...new Set(ids)]);
+	}
+
+	eventEmitter.emit('entityReplaced', {
+		entity: entity.NAME,
+		id: entry.id,
+		replacement_id: replacementId,
+	});
 }

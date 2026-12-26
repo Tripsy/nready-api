@@ -6,7 +6,8 @@
 		"required_parent_id": "Parent ID required for region & city types",
 		"country_no_parent": "Country cannot have a parent",
 		"invalid_name": "Invalid place name",
-		"invalid_type_label": "Invalid type label"
+		"invalid_type_label": "Invalid type label",
+		"invalid_replacement_id": "Invalid replacement place"
 	},
 	"error": {
 		"not_found": "Place not found",
@@ -14,13 +15,16 @@
 		"cannot_delete_with_children": "This place has children(s) and cannot be deleted.",
 		"parent_not_found": "Parent place not found",
 		"invalid_parent_type": "Invalid parent type",
-		"parent_required": "Parent ID required for region & city types"
+		"parent_required": "Parent ID required for region & city types",
+		"replace_same": "A place cannot replace itself",
+		"replace_type_mismatch": "A place can only be replaced by one of the same type"
 	},
 	"success": {
 		"create": "Place created successfully",
 		"update": "Place updated successfully",
 		"delete": "Place deleted successfully",
-		"restore": "Place restored successfully"
+		"restore": "Place restored successfully",
+		"replace": "Place replaced successfully"
 	},
 	"history": {
 		"created": "Place #{{entity_id}} created by user #{{auth_id}}",

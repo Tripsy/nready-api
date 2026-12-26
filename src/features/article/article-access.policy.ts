@@ -1,4 +1,3 @@
-import dataSource from '@/config/data-source.config';
 import { lang } from '@/config/message.setup';
 import { NotAllowedError, UnauthorizedError } from '@/exceptions';
 import {
@@ -8,9 +7,10 @@ import {
 import ArticleVisibilityRuleRepository, {
 	type ArticleVisibilityRuleFields,
 } from '@/features/article/article-visibility-rule.repository';
-import SubscriptionEntity, {
-	SubscriptionStatusEnum,
-} from '@/features/subscription/subscription.entity';
+import {
+	type SubscriptionService,
+	subscriptionService,
+} from '@/features/subscription/subscription.service';
 import { comparePassword } from '@/helpers/security.helper';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { AuthContext } from '@/shared/types/express';
@@ -35,6 +35,8 @@ export type ArticleAccessTarget = {
  * row and the reader's subscriptions, so it would not fit the base class without bending it.
  */
 export class ArticleAccessPolicy {
+	constructor(private subscriptions: SubscriptionService) {}
+
 	/**
 	 * Gate for a public request against an article's visibility rule.
 	 *
@@ -113,10 +115,11 @@ export class ArticleAccessPolicy {
 	}
 
 	/**
-	 * Proves the reader holds *an* active subscription. The rule carries no plan identifiers:
-	 * there is no plan entity to match them against yet (`subscription` hangs off `order`, and
-	 * the plan is effectively a `product`), so a per-plan gate would be a list nothing reads.
-	 * Add the plan dimension here once plans exist; see the README TODO.
+	 * Proves the reader holds *an* active subscription, of any plan - the rule carries no plan
+	 * identifiers. A paused, canceled or expired one grants nothing; one whose renewal is being
+	 * collected stays `active` until the renewal cron lapses it, which is the grace its terms give
+	 * (`SubscriptionService.hasActiveForUser`). A per-plan gate would add plan ids to the rule and
+	 * match them here.
 	 */
 	private async assertSubscription(auth: AuthContext): Promise<void> {
 		if (auth.id === null) {
@@ -125,15 +128,7 @@ export class ArticleAccessPolicy {
 			);
 		}
 
-		// TODO later update when subscription feature is implemented
-		const count = await dataSource.getRepository(SubscriptionEntity).count({
-			where: {
-				user_id: auth.id,
-				status: SubscriptionStatusEnum.ACTIVE,
-			},
-		});
-
-		if (count === 0) {
+		if (!(await this.subscriptions.hasActiveForUser(auth.id))) {
 			throw new NotAllowedError(
 				lang('article.error.access_requires_subscription'),
 			);
@@ -141,4 +136,4 @@ export class ArticleAccessPolicy {
 	}
 }
 
-export const articleAccessPolicy = new ArticleAccessPolicy();
+export const articleAccessPolicy = new ArticleAccessPolicy(subscriptionService);

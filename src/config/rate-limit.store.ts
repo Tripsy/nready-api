@@ -15,6 +15,18 @@ end
 return { hits, ttl }
 `;
 
+/*
+ * Only a live, positive counter is lowered. The window can expire between the hit and its
+ * decrement, and a bare DECR would then create a key at -1 with no expiry.
+ */
+const DECREMENT_SCRIPT = `
+local hits = tonumber(redis.call('GET', KEYS[1]) or '0')
+if hits > 0 then
+	return redis.call('DECR', KEYS[1])
+end
+return 0
+`;
+
 /**
  * Hit counts kept in Redis, so every API replica draws on the same budget - the in-memory default
  * gives each replica its own, multiplying the limit by the replica count.
@@ -53,7 +65,7 @@ export class RedisRateLimitStore implements Store {
 	}
 
 	async decrement(key: string): Promise<void> {
-		await getRedisClient().decr(this.prefix + key);
+		await getRedisClient().eval(DECREMENT_SCRIPT, 1, this.prefix + key);
 	}
 
 	async resetKey(key: string): Promise<void> {

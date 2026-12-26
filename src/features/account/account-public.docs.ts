@@ -106,7 +106,7 @@ export const docs: Record<AccountPublicAction, ApiInputDocumentation> = {
 		},
 		withErrors: [400, 401, 403, 404, 409, 422],
 		request: {
-			notes: `The token is returned in the body - nothing is set as a cookie, and the caller decides where to keep it. An unknown, deleted or inactive account answers 404 and a pending one 409, so the response never distinguishes a wrong password (401) from an address that was never registered. An account created through social sign-in has no password and answers 400. ${maxSessionsNote}. ${rateLimitNote('authLogin')}`,
+			notes: `The token is returned in the body - nothing is set as a cookie, and the caller decides where to keep it. An unknown, deleted or inactive account answers 404 and a pending one 409, so the response never distinguishes a wrong password (401) from an address that was never registered. An account without a password answers 400, and a correct password past its expiry date 409 (password_expired) - password recovery sets a new one. ${maxSessionsNote}. ${rateLimitNote('authLogin')}`,
 			body: {
 				email: { type: 'string', format: 'email', required: true },
 				password: { type: 'string', required: true },
@@ -208,11 +208,12 @@ export const docs: Record<AccountPublicAction, ApiInputDocumentation> = {
 		description: 'Confirm an email address from a confirmation link',
 		success: {
 			status: 200,
-			description: 'Email confirmed successfully',
+			description:
+				'Email confirmed successfully. A registration confirmation also returns `data.token` - a new session - when the caller is not signed in, the link was sent within the last 24 hours and the account has a free session slot; otherwise no `data`, and the user signs in as usual',
 		},
 		withErrors: [400, 403, 404, 422],
 		request: {
-			notes: 'Serves both flows the confirmation email is sent for, told apart by what the token carries: a registration confirmation activates the pending account, while an email-update confirmation writes the new address. Takes no bearer token - a user may well be signed in when they click it, and it is the signed token that authorizes the change. An expired or tampered token, and a token whose address no longer matches the account, answer 400; an already active account answers 400 and a disabled one 403',
+			notes: 'Serves both flows the confirmation email is sent for, told apart by what the token carries: a registration confirmation activates the pending account, while an email-update confirmation writes the new address and never opens a session. Activation is single-use - of two concurrent confirmations one answers 400 already active - so one link yields at most one session. Takes no bearer token - a user may well be signed in when they click it, and it is the signed token that authorizes the change. An expired or tampered token, and a token whose address no longer matches the account, answer 400; an already active account answers 400 and a disabled one 403',
 			params: {
 				token: {
 					type: 'string',

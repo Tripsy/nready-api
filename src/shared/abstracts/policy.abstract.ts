@@ -146,6 +146,15 @@ class PolicyAbstract {
 		this.canDelete(auth);
 	}
 
+	/**
+	 * A replace re-points other entities' rows and deletes this one, so it takes both
+	 * permissions rather than a dedicated one an admin would have to grant separately.
+	 */
+	public canReplace(auth: AuthContext): void {
+		this.canUpdate(auth);
+		this.canDelete(auth);
+	}
+
 	public canFind(auth: AuthContext): void {
 		this.requiredAuth(auth);
 

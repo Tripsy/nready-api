@@ -153,10 +153,16 @@ export class AccountValidator extends BaseValidator<typeof validatorMessages> {
 			}
 		});
 
+	/**
+	 * `password_current` is optional at the schema level for the reason `meDelete` gives: an
+	 * account without a password has none to send, and sets its first one here. The controller
+	 * still requires it whenever the account does have a password.
+	 */
 	readonly passwordUpdate = z
 		.object({
 			password_current: this.validateString(
 				this.getMessage('invalid_password_current'),
+				{ required: false },
 			),
 			password_new: this.validatePassword(
 				{

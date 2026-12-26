@@ -38,6 +38,11 @@ export default async () => {
 				method: 'patch',
 				handlers: [validateParamsWhenId('id')],
 			},
+			deletedVariants: {
+				path: '/:id/deleted-variants',
+				method: 'get',
+				handlers: [validateParamsWhenId('id')],
+			},
 			find: {
 				path: '',
 				method: 'get',

@@ -8,6 +8,7 @@ import { cashFlowService } from '@/features/cash-flow/cash-flow.service';
 import { CashFlowCategoryEnum } from '@/features/cash-flow/cash-flow-category.enum';
 import { clientService } from '@/features/client/client.service';
 import { clientAddressService } from '@/features/client-address/client-address.service';
+import { exchangeRateService } from '@/features/exchange-rate/exchange-rate.service';
 import InvoiceEntity, {
 	InvoicePaymentStatusEnum,
 	InvoiceScopeEnum,
@@ -326,6 +327,108 @@ describe('InvoiceService', () => {
 			});
 		});
 
+		describe('a subscription period', () => {
+			const persistSpy = () =>
+				jest
+					.spyOn(
+						invoiceService as unknown as {
+							persist: (data: {
+								entry: Partial<InvoiceEntity>;
+								lines: Partial<InvoiceLineEntity>[];
+							}) => Promise<InvoiceEntity>;
+						},
+						'persist',
+					)
+					.mockImplementation(
+						async (data) => data.entry as InvoiceEntity,
+					);
+
+			beforeEach(() => {
+				jest.spyOn(orderService, 'findById').mockResolvedValue({
+					id: mockId(1),
+					client_id: mockId(1),
+					status: OrderStatusEnum.CONFIRMED,
+				} as unknown as OrderEntity);
+				jest.spyOn(orderService, 'getLines').mockResolvedValue([]);
+				// The order was priced in EUR at the rate of the day it was placed
+				jest.spyOn(orderService, 'computeTotals').mockReturnValue({
+					currency: 'EUR',
+					exchange_rate: 4.9,
+				} as ReturnType<typeof orderService.computeTotals>);
+
+				registerBillableSourceProvider(
+					InvoiceSourceTypeEnum.SUBSCRIPTION,
+					{
+						billedOnce: false,
+						listBillable: async () => [],
+						findBillable: async (sourceId: EntityId) => ({
+							id: sourceId,
+							order_id: mockId(1),
+							lines: [
+								{
+									label: 'Subscription S-1',
+									quantity: 1,
+									unit_price: 100,
+									vat_rate: 21,
+									discount_reduction: 0,
+								},
+							],
+						}),
+						getLineCaps: async () => new Map(),
+					},
+				);
+			});
+
+			afterEach(() => {
+				registerBillableSourceProvider(
+					InvoiceSourceTypeEnum.SUBSCRIPTION,
+					null,
+				);
+			});
+
+			// A period is billed long after the order: booking it at the order's rate would
+			// convert every renewal at what the money was worth on the first day
+			it('converts at the rate in force the day it is raised', async () => {
+				const getRateAsOf = jest
+					.spyOn(exchangeRateService, 'getRateAsOf')
+					.mockResolvedValue(5.1);
+				const persist = persistSpy();
+
+				await invoiceService.create({
+					...invoiceOutputPayloads.create,
+					scope: InvoiceScopeEnum.SUBSCRIPTION,
+					subscription_id: mockId(5),
+				});
+
+				expect(getRateAsOf).toHaveBeenCalledWith('EUR', undefined);
+				expect(persist.mock.calls[0]?.[0].entry).toMatchObject({
+					scope: InvoiceScopeEnum.SUBSCRIPTION,
+					subscription_id: mockId(5),
+					currency: 'EUR',
+					exchange_rate: 5.1,
+				});
+			});
+
+			// Converting at a made-up rate is worse than refusing - the renewal cron records the
+			// refusal as a failed attempt
+			it('refuses a currency with no published rate', async () => {
+				jest.spyOn(
+					exchangeRateService,
+					'getRateAsOf',
+				).mockResolvedValue(null);
+				const persist = persistSpy();
+
+				await expect(
+					invoiceService.create({
+						...invoiceOutputPayloads.create,
+						scope: InvoiceScopeEnum.SUBSCRIPTION,
+						subscription_id: mockId(5),
+					}),
+				).rejects.toThrow('order.error.exchange_rate_unavailable');
+				expect(persist).not.toHaveBeenCalled();
+			});
+		});
+
 		// A `canceled` order was never charged. A `pending` one is billed up front, so it passes
 		it('refuses a canceled order', async () => {
 			// `order` ships no mock factory, and the guard reads one column
@@ -374,6 +477,79 @@ describe('InvoiceService', () => {
 
 		beforeEach(() => {
 			jest.spyOn(orderService, 'getLines').mockResolvedValue(orderLines);
+		});
+
+		describe('options', () => {
+			const withOptions = (price: number) =>
+				[
+					{
+						...orderLines[1],
+						price: price,
+						options: [
+							{
+								option_id: mockId(7),
+								label: 'Extra mozzarella',
+								price_delta: 6,
+								currency: 'RON',
+							},
+							{
+								option_id: mockId(8),
+								label: 'Prosciutto',
+								price_delta: 9,
+								currency: 'RON',
+							},
+						],
+					},
+				] as unknown as typeof orderLines;
+
+			beforeEach(() => {
+				jest.spyOn(
+					invoiceService,
+					'getBilledQuantities',
+				).mockResolvedValue(new Map());
+			});
+
+			it('states them on the line without adding to its figures', async () => {
+				jest.spyOn(orderService, 'getLines').mockResolvedValue(
+					withOptions(60),
+				);
+
+				const lines = await invoiceService.buildOrderLines(order);
+
+				expect(lines).toHaveLength(1);
+				expect(lines[0]).toMatchObject({
+					line_net: 60,
+					line_vat: 12.6,
+					line_total: 72.6,
+					options: [
+						{
+							label: 'Extra mozzarella',
+							price_delta: 6,
+						},
+						{
+							label: 'Prosciutto',
+							price_delta: 9,
+						},
+					],
+				});
+			});
+
+			// A lower agreed price, and a bundle header, whose components carry the money
+			it.each([10, 0])(
+				'names them without amounts at a price of %d',
+				async (price) => {
+					jest.spyOn(orderService, 'getLines').mockResolvedValue(
+						withOptions(price),
+					);
+
+					const lines = await invoiceService.buildOrderLines(order);
+
+					expect(lines[0]?.options).toMatchObject([
+						{ label: 'Extra mozzarella', price_delta: null },
+						{ label: 'Prosciutto', price_delta: null },
+					]);
+				},
+			);
 		});
 
 		/*
@@ -770,6 +946,33 @@ describe('InvoiceService', () => {
 				discount_reduction: 5,
 				line_net: 45,
 			});
+		});
+
+		// Goods returned say what they were sold with; a price correction is not about the options
+		it('states the options on a quantity taken back, not on a value', async () => {
+			const options = [{ label: 'Prosciutto', price_delta: 9 }];
+
+			jest.spyOn(invoiceService, 'getLines').mockResolvedValue([
+				getInvoiceLineEntityMock({ ...parentLines[0], options }),
+			]);
+			reversedSoFar([]);
+
+			const persist = persisted();
+
+			for (const by of [{ quantity: 4 }, { amount: 10 }]) {
+				await invoiceService.createReversal(parent, {
+					id: parent.id,
+					lines: [pick(mockId(10), by)],
+					notes: undefined,
+				});
+			}
+
+			const [byQuantity, byValue] = persist.mock.calls.map(
+				([data]) => data.lines[0],
+			);
+
+			expect(byQuantity?.options).toEqual(options);
+			expect(byValue?.options ?? null).toBeNull();
 		});
 
 		// A price correction: one unit worth the net amount, VAT at the line's rate, no source row
@@ -1606,6 +1809,36 @@ describe('InvoiceService', () => {
 				kind: InvoiceLineKindEnum.ADJUSTMENT,
 				line_total: 0.5,
 			});
+		});
+
+		it('keeps the option names but not their amounts once repriced', async () => {
+			const options = [{ label: 'Prosciutto', price_delta: 60 }];
+			const repriced = getInvoiceLineEntityMock({
+				id: mockId(7),
+				options,
+			});
+			const requantified = getInvoiceLineEntityMock({
+				id: mockId(8),
+				options,
+			});
+			const repository = arrange([repriced, requantified]);
+
+			await invoiceService.updateData(draft(), {
+				id: mockId(1),
+				lines: [
+					{ ...asItem(repriced), unit_price: 80 },
+					{ ...asItem(requantified), quantity: 1 },
+				],
+			} as never);
+
+			const saved = repository.save.mock.calls.at(-1)?.[0] as
+				| InvoiceLineEntity[]
+				| undefined;
+
+			expect(saved?.map((line) => line.options)).toEqual([
+				[{ label: 'Prosciutto', price_delta: null }],
+				options,
+			]);
 		});
 
 		// A product line bills no more of its order line than is left, checked before any write

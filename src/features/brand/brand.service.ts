@@ -14,12 +14,14 @@ import {
 	type BrandValidator,
 	paramsUpdateList,
 } from '@/features/brand/brand.validator';
+import BrandContentEntity from '@/features/brand/brand-content.entity';
 import BrandContentRepository from '@/features/brand/brand-content.repository';
 import { pickValuesFromObject } from '@/helpers/objects.helper';
 import {
 	assertValidStatusTransition,
 	cleanEntityCache,
 	cleanEntityCacheMany,
+	replaceEntity,
 } from '@/shared/abstracts/service.abstract';
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';
@@ -210,6 +212,41 @@ export class BrandService {
 
 		await this.repository.createQuery().filterById(id).restore();
 		await notifyBrandChanged({ ids: [id] });
+	}
+
+	/**
+	 * Merges a duplicate into `replacementId` - see `replaceEntity`. Every product of `id` is
+	 * re-pointed and `id` is soft-deleted; its translated contents stay with it, the
+	 * replacement keeping its own descriptions.
+	 *
+	 * Both must be the same type: the type says which entity the brand belongs to.
+	 *
+	 * `replaceEntity` drops the cache of each re-pointed product row, but not the product
+	 * pages, which carry the brand's name and are keyed apart - so `product` is told, as on a
+	 * delete. The replacement is the one named: the moved products are its products now.
+	 */
+	public async replace(id: EntityId, replacementId: EntityId): Promise<void> {
+		if (id === replacementId) {
+			throw new BadRequestError(lang('brand.error.replace_same'));
+		}
+
+		const entry = await this.findById(id, false);
+
+		// A deleted replacement would leave the rows pointing at a brand the pickers no
+		// longer offer - the very state this exists to clean up
+		const replacement = await this.findById(replacementId, false);
+
+		if (replacement.brand_type !== entry.brand_type) {
+			throw new BadRequestError(
+				lang('brand.error.replace_type_mismatch'),
+			);
+		}
+
+		await replaceEntity(BrandEntity, entry, replacementId, [
+			BrandContentEntity,
+		]);
+
+		await notifyBrandChanged({ ids: [replacementId] });
 	}
 
 	public findById(id: EntityId, withDeleted: boolean): Promise<BrandEntity> {

@@ -29,6 +29,10 @@ import {
 import type { EntityId } from '@/shared/types/entity-id.type';
 import type { ValidatorOutput } from '@/shared/types/mock.type';
 
+/** The advisory lock every write to one client's allocations takes - see `lockClient`. */
+const CLIENT_LOCK_SQL =
+	'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2::text))';
+
 /**
  * How far a movement has already been spent, and what is left of it.
  *
@@ -548,12 +552,16 @@ export class InvoicePaymentService {
 	 * Serializes every write to a client's allocations - FIFO, a manual allocation, a release -
 	 * so two cannot read the same movement or document as open. Transaction-scoped, released with
 	 * the commit.
+	 *
+	 * The two-key form takes two `int4`, so the client's UUID is hashed to one like the namespace
+	 * is. A collision only makes two clients wait on each other - it never lets one client's writes
+	 * through unlocked.
 	 */
 	private async lockClient(
 		manager: EntityManager,
 		clientId: EntityId,
 	): Promise<void> {
-		await manager.query('SELECT pg_advisory_xact_lock(hashtext($1), $2)', [
+		await manager.query(CLIENT_LOCK_SQL, [
 			'invoice_payment.client',
 			clientId,
 		]);
