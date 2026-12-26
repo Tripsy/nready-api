@@ -16,7 +16,7 @@ export function getCronHistoryEntityMock(): CronHistoryEntity {
 		end_at: createPastDate(28900),
 		status: CronHistoryStatusEnum.ERROR,
 		run_time: 1,
-		content: { warnings: [{ label: 'cronTimeCheck' }] },
+		content: { warnings: [{ label: 'clean-cart' }] },
 	};
 }
 

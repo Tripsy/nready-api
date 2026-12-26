@@ -7,8 +7,7 @@ import { buildEmailQueueData, enqueueEmail } from '@/providers/email.provider';
 import { getSystemLogger } from '@/providers/logger.provider';
 
 /*
- * Every ten minutes, at :09, :19 ... :59 - minutes no other job starts on, since
- * `cron-time-check` reports jobs that share one.
+ * Every ten minutes, at :09, :19 ... :59 - minutes no other job starts on.
  */
 export const SCHEDULE_EXPRESSION = '9-59/10 * * * *';
 export const EXPECTED_RUN_TIME = 5; // seconds

@@ -121,31 +121,6 @@ const templateData: TemplateSeedEntry[] = [
 		},
 	},
 	{
-		label: 'cron-time-check',
-		language: 'en',
-		type: TemplateTypeEnum.EMAIL,
-		content: {
-			subject: 'Cron time check',
-			html: `
-                <p>Some cron run time overlapped in the last 24 hours</p>
-                <p>Sql Query: {{ querySql }}</p>
-                <p>Sql Params: {{ queryParameters }}</p>
-                {% for key, row in results %}
-                    <p><strong>{{ row.date }}</strong></p>
-                    <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse: collapse; margin-top: 20px;">
-                        {% for entry in row.entries %}
-                            <tr>
-                                <td>{{ entry.id }}</td>
-                                <td>{{ entry.label }}</td>
-                            </tr>
-                        {% endfor %}
-                    </table>
-                {% endfor %}
-            `,
-			layout: 'layout-default',
-		},
-	},
-	{
 		label: 'terms-and-conditions',
 		language: 'en',
 		type: TemplateTypeEnum.PAGE,

@@ -22,8 +22,7 @@ const RETENTION_DAYS = 365;
  *
  * Runs Sundays at 04:27 inside the weekly cleanup block, offset from its neighbors
  * (`clean-account-recovery` :02, `clean-log-data` :17, `clean-comment-subscription` :37,
- * `clean-cron-history` :47, `clean-log-history` :57): `cron-time-check` reports jobs starting in
- * the same minute, and concurrent bulk deletes share one database.
+ * `clean-cron-history` :47, `clean-log-history` :57): concurrent bulk deletes share one database.
  */
 const cleanMailQueue = async () => {
 	const countRemoved = await getMailQueueRepository()
