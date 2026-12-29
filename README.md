@@ -466,7 +466,7 @@ $ pnpm run start
 
 // CLI
 $ pnpx tsx cli/cron.ts list -s  
-$ pnpx tsx cli/cron.ts run cron-time-check
+$ pnpx tsx cli/cron.ts run cron-error-count
 
 // Load test. Mint a session for an existing user first (inside the container) - the JWT is
 // written to logs/loadtest/token.jwt, never printed

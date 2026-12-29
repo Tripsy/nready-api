@@ -27,8 +27,7 @@ const RETENTION_DAYS = 90;
  * a true seven-day gap - a `day-of-month` step restarts each month, leaving an interval
  * of two days in February and three in a 31-day month. The minute is offset from the
  * rest of the 04:00 block (`clean-account-recovery` :02, `clean-log-data` :17,
- * `clean-comment-subscription` :37) because `cron-time-check` reports jobs starting in
- * the same minute, and concurrent bulk deletes share one database.
+ * `clean-comment-subscription` :37) because concurrent bulk deletes share one database.
  */
 const cleanCronHistory = async () => {
 	const countRemoved = await getCronHistoryRepository()

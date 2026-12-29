@@ -113,7 +113,8 @@ program
 				console.debug(`  - ${path}`);
 			});
 
-			return;
+			// The imports above open connections (Redis, queues) that keep the process alive
+			process.exit(0);
 		}
 
 		const jobs = await loadCronJobs();
@@ -124,7 +125,7 @@ program
 			console.debug(`  - ${job.name} (${job.schedule_expression})`);
 		});
 
-		// Importing the jobs opens connections (Redis, queues) that keep the process alive
+		// Same open connections as above
 		process.exit(0);
 	});
 
