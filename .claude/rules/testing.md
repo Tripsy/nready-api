@@ -26,6 +26,7 @@ paths:
 - `clearMocks: true` is set globally, but call/mock **state** reset still needs explicit `jest.restoreAllMocks()` (usually in `afterEach`/`beforeEach`) to remove spies between tests.
 - ESM + `ts-jest` (`extensionsToTreatAsEsm: ['.ts']`, `preset: 'ts-jest/presets/default-esm'`) - this is why test files use top-level `await` freely (e.g. `const basePath = (await accountRoutes()).basePath;`).
 - `maxWorkers: 2` - **do not raise it.** See §2.1.
+- **Two TypeScript compilers, on purpose.** ts-jest needs the JavaScript compiler API, which TypeScript 7 does not have, so `package.json` aliases `typescript` to `@typescript/typescript6` (what ts-jest imports) and `@typescript/native` to TypeScript 7 (what `tsc` runs, for `typecheck` and `build`). `tsc` is the authority: a type error reported only by jest comes from version 6. Don't merge the two until ts-jest accepts 7, and keep both in `devDependencies`.
 
 ### 2.1. A green run can be a lie
 

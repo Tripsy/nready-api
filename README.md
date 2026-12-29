@@ -1,8 +1,8 @@
 # NReady
 
 ![Node.js](https://img.shields.io/badge/Node.js-24-green)
-![Express](https://img.shields.io/badge/Express-5.2-black)
-![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue)
+![Express](https://img.shields.io/badge/Express-5.3-black)
+![TypeScript](https://img.shields.io/badge/TypeScript-7.1-blue)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-336791)
 ![Docker](https://img.shields.io/badge/Docker-ready-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
@@ -57,9 +57,9 @@ Meanwhile, we're open to suggestions / feedback, and if you find this project us
 # 🚀 Tech Stack
 
 ## Core
-- Language: TypeScript 6.0
+- Language: TypeScript 7.1
 - Runtime: Node.js 24 (Active LTS)
-- Framework: Express.js 5.2
+- Framework: Express.js 5.3
 - Package manager: pnpm
 
 ## Code Quality
@@ -582,14 +582,13 @@ $ loadtest/run.sh 200 30s /account/me
 
 ### Dev only
 
-- [typescript](https://www.typescriptlang.org/)
+- [typescript](https://www.typescriptlang.org/) - Version 7 runs `tsc`; version 6 stays installed beside it for ts-jest
 - [tsx](https://github.com/privatenumber/tsx) - Runs the TypeScript entry points and CLI scripts directly
 - [nodemon](https://nodemon.io/) - Restarts the dev server on change
 - [jest](https://jestjs.io/) - JavaScript testing framework
 - [ts-jest](https://kulshekhar.github.io/ts-jest/) - TypeScript preprocessor for Jest
 - [supertest](https://www.npmjs.com/package/supertest) - HTTP assertion library for testing Node.js servers
 - [node-mocks-http](https://github.com/eugef/node-mocks-http) - Mock `req` / `res` objects for unit tests
-- [mailtrap](https://github.com/mailtrap/mailtrap-nodejs) - Mailtrap client, for inspecting outgoing email
 - [commander](https://github.com/tj/commander.js) - Argument parsing for the `cli/` scripts
 - [tsc-alias](https://github.com/justkey007/tsc-alias) - Rewrites the `@/*` alias to relative paths in the build output
 - [biome](https://biomejs.dev/) - Fast formatter and linter for JavaScript, TypeScript, JSX, TSX, JSON, HTML, CSS and GraphQL

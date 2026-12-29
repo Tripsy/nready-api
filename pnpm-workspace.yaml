@@ -11,9 +11,12 @@ allowBuilds:
   # Jest's optional native file watcher, used only by `--watch`; without it jest-haste-map
   # falls back to its own crawler, so the build step is not worth running.
   '@parcel/watcher': false
-# mailtrap 4.x asks for nodemailer ^9 but still pins @types/nodemailer to ^6, which is
-# stale on their side - no published version pairs the two correctly. The runtime is
-# nodemailer 9, so 8 is the matching type package and mailtrap keeps working against it.
-peerDependencyRules:
-  allowedVersions:
-    mailtrap>@types/nodemailer: '8'
+# Security fixes the dependents' own ranges already allow but the lockfile does not pick up. Each
+# stays within the major its dependents ask for: `domutils` under `sanitize-html` ships in
+# production, the rest sit under jest and babel. Drop an entry once `pnpm audit` is clean without it.
+overrides:
+  'brace-expansion@2': ^2.1.8
+  'cross-spawn@7': ^7.1.2
+  'domutils@4': ^4.0.3
+  'js-yaml@3': ^3.15.3
+  'semver@6': ^6.3.2
