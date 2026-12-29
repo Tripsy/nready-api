@@ -204,11 +204,7 @@ type ShippingLinePayload = ValidatorOutput<
  */
 type ShippingCreatePayload = ValidatorOutput<ShippingValidator, 'create'>;
 type ShippingCreateRequired =
-	| 'scope'
-	| 'method'
-	| 'price'
-	| 'vat_rate'
-	| 'currency';
+	'scope' | 'method' | 'price' | 'vat_rate' | 'currency';
 
 export type ShippingCreateInput = Required<
 	Pick<ShippingCreatePayload, ShippingCreateRequired>

@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { lang } from '@/config/message.setup';
 import { RedisRateLimitStore } from '@/config/rate-limit.store';
 import { Configuration } from '@/config/settings.config';
